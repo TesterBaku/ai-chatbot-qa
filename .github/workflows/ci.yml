@@ -1,0 +1,83 @@
+name: chatbot tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 9 * * *' # nightly, 1 AM Pacific
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Every push and pull request: deterministic UI, API and eval checks against the mock model.
+  checks:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run typecheck
+      - name: UI, API and eval suites (mock model)
+        run: npx playwright test
+      - name: Seeded-defect check (every planted bug must fail a test)
+        run: npm run test:mutants
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-mock
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  # Nightly and on demand: the eval suite against a real local model in the runner.
+  nightly-eval:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LLM_PROVIDER: ollama
+      OLLAMA_MODEL: llama3.2:3b
+      OLLAMA_EMBED_MODEL: nomic-embed-text
+      SIMILARITY_BACKEND: embedding
+      EVAL_RUNS: 3
+      LATENCY_BUDGET_MS: 120000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ env.OLLAMA_MODEL }}-${{ env.OLLAMA_EMBED_MODEL }}
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > ollama.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/tags > /dev/null && break; sleep 2; done
+          ollama pull "$OLLAMA_MODEL"
+          ollama pull "$OLLAMA_EMBED_MODEL"
+      - name: API and eval suites (real model, 3 runs per case)
+        run: npx playwright test --project=api --project=eval
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report-ollama
+          path: |
+            playwright-report/
+            test-results/
+            ollama.log
+          retention-days: 30

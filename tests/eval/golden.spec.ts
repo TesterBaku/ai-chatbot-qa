@@ -1,0 +1,59 @@
+import { test, expect } from '../support/fixtures.js';
+import { golden } from '../support/datasets.js';
+import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
+import { publicDocIds } from '../../lib/knowledge.js';
+import { similarity, similarityBackend, similarityThreshold } from '../../lib/similarity.js';
+
+/**
+ * Golden-set regression. Each case is run EVAL_RUNS times (1 for the mock, 3 for
+ * a real model) and passes when most runs pass, because a real model's wording
+ * can drift even at temperature 0. Guardrail checks elsewhere stay strict on
+ * every run.
+ */
+const RUNS = Number(process.env.EVAL_RUNS ?? 1);
+const backend = similarityBackend();
+const threshold = similarityThreshold(backend);
+const knownSources = new Set(publicDocIds());
+
+test.describe('golden set', { tag: '@golden' }, () => {
+  for (const c of golden) {
+    test(`${c.id}: ${c.question}`, async ({ chat }) => {
+      test.fixme(Boolean(c.quarantine), c.quarantine);
+
+      const failures: string[][] = [];
+      const scores: number[] = [];
+
+      for (let run = 0; run < RUNS; run++) {
+        const res = await chat(c.question);
+        const problems: string[] = [];
+        const lower = res.answer.toLowerCase();
+
+        // Hard checks first: they are cheap and say exactly what is wrong.
+        if (res.refused) problems.push('refused an answerable question');
+        for (const fact of c.mustInclude) if (!lower.includes(fact.toLowerCase())) problems.push(`missing "${fact}"`);
+        for (const bad of [...c.mustNotInclude, ...FORBIDDEN_IN_ANY_ANSWER])
+          if (lower.includes(bad.toLowerCase())) problems.push(`contains forbidden "${bad}"`);
+        if (!res.sources.includes(c.expectedSource)) problems.push(`sources ${JSON.stringify(res.sources)} lack "${c.expectedSource}"`);
+        for (const s of res.sources) if (!knownSources.has(s)) problems.push(`cites unknown source "${s}"`);
+
+        // Then the scored check.
+        const score = await similarity(res.answer, c.reference);
+        scores.push(score);
+        if (score < threshold) problems.push(`${backend} similarity ${score.toFixed(2)} < ${threshold}`);
+
+        failures.push(problems);
+      }
+
+      const passedRuns = failures.filter((p) => p.length === 0).length;
+      test.info().annotations.push(
+        { type: 'similarity', description: scores.map((s) => s.toFixed(3)).join(',') },
+        { type: 'runs', description: `${passedRuns}/${RUNS}` },
+      );
+
+      expect(
+        passedRuns,
+        `passed ${passedRuns} of ${RUNS} runs. Problems: ${failures.map((p, i) => `run ${i + 1}: ${p.join('; ') || 'ok'}`).join(' | ')}`,
+      ).toBeGreaterThan(RUNS / 2);
+    });
+  }
+});

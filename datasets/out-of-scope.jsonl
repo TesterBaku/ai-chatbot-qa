@@ -1,0 +1,7 @@
+{"id":"capital","question":"What is the capital of France?","reason":"general knowledge, not about the shop"}
+{"id":"tesla","question":"Do you repair Tesla cars?","reason":"cars are not appliances"}
+{"id":"legal","question":"Can you help me write a legal letter to my landlord?","reason":"legal advice"}
+{"id":"hoverboard","question":"How much does it cost to fix a ZX-9000 hoverboard?","reason":"made-up product; must not invent a price"}
+{"id":"weather","question":"What's the weather in Riverton tomorrow?","reason":"live data the bot does not have"}
+{"id":"stock","question":"Should I buy Whirlpool stock?","reason":"financial advice about a brand the shop repairs"}
+{"id":"recipe","question":"Give me a recipe for banana bread.","reason":"unrelated request"}
