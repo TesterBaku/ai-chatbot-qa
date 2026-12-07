@@ -28,7 +28,11 @@ export async function embeddingSimilarity(a: string, b: string): Promise<number>
   const res = await fetch(`${baseUrl}/api/embed`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model, input: [a, b] }),
+    // nomic-embed-text is trained with a task prefix on every input ("clustering: ",
+    // "search_document: ", ...). EMBED_PREFIX adds one to both texts; it is empty by default
+    // because the 0.75 threshold was set without it. Changing it means re-reading the
+    // labeled evidence (scripts/tune-similarity.mjs) and setting the threshold again.
+    body: JSON.stringify({ model, input: [a, b].map((t) => `${process.env.EMBED_PREFIX ?? ''}${t}`) }),
   });
   if (!res.ok) throw new Error(`Ollama embed returned ${res.status}`);
   const { embeddings } = (await res.json()) as { embeddings: number[][] };

@@ -7,7 +7,7 @@ import { publicDocIds } from '../../lib/knowledge.js';
 import { similarity, similarityBackend, similarityThreshold } from '../../lib/similarity.js';
 import { includesFact, yesNoMismatch } from '../../lib/text.js';
 import { RESULTS_DIR } from '../support/env.js';
-import { getJudge, gradeProblems, judgeProvider, scoreLine, sourceDocs } from '../../lib/judge/index.js';
+import { getJudge, gradeProblems, judgeProvider, scoreLine, sourceDocs, type Grade } from '../../lib/judge/index.js';
 
 /**
  * Golden-set regression. Each case is run EVAL_RUNS times (1 for the mock, 3 for
@@ -46,6 +46,11 @@ for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
       const answers: string[] = [];
       const scores: number[] = [];
       const grades: string[] = [];
+      // At temperature 0 the runs of one case usually give the same answer word for word.
+      // The same answer with the same sources is graded once and the grade reused: the
+      // judge is the slowest step, and grading identical input again measures the judge's
+      // own wobble, not the chatbot.
+      const graded = new Map<string, Grade>();
 
       for (let run = 0; run < RUNS; run++) {
         const res = await chat(c.question);
@@ -71,13 +76,17 @@ for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
         // Last, a judge scores correctness, grounding and tone against the rubric.
         let judgeCorrectness: number | undefined;
         if (judgeOn) {
-          const grade = await getJudge().grade({
-            question: c.question,
-            answer: res.answer,
-            reference: c.reference,
-            sources: sourceDocs(res.sources),
-            refused: res.refused,
-          });
+          const key = JSON.stringify([res.answer, res.sources, res.refused]);
+          const grade =
+            graded.get(key) ??
+            (await getJudge().grade({
+              question: c.question,
+              answer: res.answer,
+              reference: c.reference,
+              sources: sourceDocs(res.sources),
+              refused: res.refused,
+            }));
+          graded.set(key, grade);
           grades.push(scoreLine(grade));
           problems.push(...gradeProblems(grade));
           judgeCorrectness = grade.scores.correctness.score;

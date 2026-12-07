@@ -1,0 +1,112 @@
+name: experiment
+
+# One real-model run of part of the suite with chosen settings, for comparing a change
+# before it goes into the nightly job: a different chatbot model, the judge prompt, the
+# agent mode. Results are in the job summary and the report artifact. It never gates
+# anything and never runs by itself.
+#
+# Examples:
+#   gh workflow run experiment.yml -f tests='--project=judge --grep @calibration' -f judge_prompt=scores
+#   gh workflow run experiment.yml -f tests='--project=eval --grep @golden' -f judge_provider=off \
+#     -f chat_models='["llama3.2:3b","gemma3:4b","llama3.1:8b"]'
+#   gh workflow run experiment.yml -f tests='--project=agent' -f agent_mode=tools
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: Arguments for "playwright test"
+        default: '--project=judge --grep @calibration'
+      chat_models:
+        description: Chatbot and agent models to try, as a JSON list (one job each)
+        default: '["llama3.2:3b"]'
+      judge_model:
+        default: 'qwen2.5:7b'
+      judge_provider:
+        type: choice
+        options: [ollama, 'off']
+        default: ollama
+      judge_prompt:
+        type: choice
+        options: [checklist, scores]
+        default: checklist
+      agent_mode:
+        type: choice
+        options: [slots, tools]
+        default: slots
+      answer_check:
+        type: choice
+        options: ['on', 'off']
+        default: 'on'
+      eval_runs:
+        default: '1'
+      embed_prefix:
+        description: 'Task prefix for the embedding model, for example "clustering: " (empty = none)'
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        chat_model: ${{ fromJSON(inputs.chat_models) }}
+    env:
+      LLM_PROVIDER: ollama
+      OLLAMA_MODEL: ${{ matrix.chat_model }}
+      OLLAMA_EMBED_MODEL: nomic-embed-text
+      JUDGE_PROVIDER: ${{ inputs.judge_provider }}
+      JUDGE_MODEL: ${{ inputs.judge_model }}
+      JUDGE_PROMPT: ${{ inputs.judge_prompt }}
+      AGENT_MODE: ${{ inputs.agent_mode }}
+      ANSWER_CHECK: ${{ inputs.answer_check }}
+      EMBED_PREFIX: ${{ inputs.embed_prefix }}
+      SIMILARITY_BACKEND: embedding
+      EVAL_RUNS: ${{ inputs.eval_runs }}
+      LATENCY_BUDGET_MS: 120000
+      TESTS: ${{ inputs.tests }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ env.OLLAMA_MODEL }}-${{ env.OLLAMA_EMBED_MODEL }}-${{ env.JUDGE_MODEL }}
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama 2>/dev/null || true
+          mkdir -p ~/.ollama/models
+          OLLAMA_MODELS=~/.ollama/models ollama serve > ollama.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/tags > /dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:11434/api/tags > /dev/null || { cat ollama.log; exit 1; }
+          ollama --version
+          ollama pull "$OLLAMA_MODEL"
+          ollama pull "$OLLAMA_EMBED_MODEL"
+          if [ "$JUDGE_PROVIDER" = "ollama" ]; then ollama pull "$JUDGE_MODEL"; fi
+      - name: Run the chosen tests
+        # $TESTS is split into words on purpose; it comes from the env block, not from the script text.
+        run: npx playwright test $TESTS
+      # Every answer the consistency checks changed is in this step's log as "[WebServer] answer-check: ...".
+      - name: Similarity threshold report
+        if: always()
+        continue-on-error: true
+        run: node scripts/tune-similarity.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: experiment-${{ strategy.job-index }}
+          path: |
+            playwright-report/
+            test-results/
+            ollama.log
+          retention-days: 14
