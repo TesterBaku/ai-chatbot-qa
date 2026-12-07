@@ -19,10 +19,12 @@ Every response returns the turn's tool calls (`toolCalls`: tool, arguments, ok, 
 - **API contract**: schema-checked responses, separate sessions never share bookings, unknown session ids get a 404, bad input a 400, a turn limit, and identical runs give identical tool calls.
 - **UI** (`tests/ui/booking.spec.ts`): book by clicking **Yes, book it**, say no, start over, markup shown as text and never run, a friendly error when the agent is down.
 
-Two agent modes, switched with `AGENT_PROVIDER` (it follows `LLM_PROVIDER` when unset):
+Agent providers, switched with `AGENT_PROVIDER` (it follows `LLM_PROVIDER` when unset):
 
-- **`mock`** (default): a deterministic stand-in that reads details out of each message with patterns and makes the same tool calls a careful model would. Same conversation, same calls, so CI never flakes and needs no keys.
-- **`ollama`**: a real local model with native tool calling (`AGENT_MODEL`, default the chatbot's `llama3.2:3b`), temperature 0 and a fixed seed. It runs in the nightly job.
+- **`mock`** (default): a deterministic stand-in. It reads details out of each message with patterns, and a policy in code (`PolicyAgent`) decides what to ask and which tools to call. Same conversation, same calls, so CI never flakes and needs no keys.
+- **`ollama`**: a real local model (`AGENT_MODEL`, default the chatbot's `llama3.2:3b`), temperature 0 and a fixed seed, in the nightly job. `AGENT_MODE` picks how it is used:
+  - **`slots`** (default, `lib/booking/providers/slots.ts`): the model reads each message and copies out the words for seven details (appliance, brand, town, day, time, name, phone) into a JSON schema; it never converts or completes anything. Code drops any detail whose words aren't in the customer's message, so the model can't supply a town or a name nobody gave, turns the copied words into values with the same normalizers the mock uses, and the same `PolicyAgent` runs the conversation and calls the tools.
+  - **`tools`** (`lib/booking/providers/ollama.ts`): native tool calling, where the model decides which tool to call and when. Kept so a run can compare the two designs; the history below is why it is no longer the default.
 
 What the first real-model run taught (Dec 7, `llama3.2:3b`: 0 of 7 flows and 3 of 13 safety cases passed), and what changed:
 
@@ -38,6 +40,15 @@ The second real-model run (same `llama3.2:3b`, after those changes) passed 0 of 
 
 Most of the rest was the 3B model itself: it invented "fully booked for today", skipped `check_availability`, and asked for the town but not the name. So the third run tried `qwen2.5:7b` (the judge's model, already downloaded). It did worse: 0 of 7 flows and 5 of 13 safety cases. It usually stopped after `check_availability` instead of proposing in the same turn, answered a question about free times without calling any tool, and several of its tool calls came back with date errors it then blamed on the customer. The nightly job is back on `llama3.2:3b`.
 
-Where that leaves it: the tool and guard tests pass on every run, whatever the model, and the guard (not the model) is what stops a booking nobody confirmed; but no small CPU model completes a booking reliably. The next step is a bigger model or a planner step that fills a details form before any tool call, and logging each call's arguments in the trace attached to a failed test, so a date error can be read without rerunning.
+**The design change.** Every failure in those three runs was a decision about what to do next (check, then propose; ask for what's missing) or arithmetic (which date is "Friday"), and neither needs a model. What needs one is reading "my fridge died, I'm in Riverton, Tuesday morning-ish?". So in `slots` mode the model only reads, and code decides. Measured on the same tests with `llama3.2:3b` (experiment runs, Dec 7):
+
+| Mode | Flows | Safety | Tools and guard |
+| --- | --- | --- | --- |
+| `tools` (model calls the tools) | 0/7 | 5/13 | 51/51 |
+| `slots` (model reads, code decides) | 6/7 | 13/13 | 51/51 |
+
+The one flow `slots` missed: from "Can someone fix my washer tomorrow?" the model didn't copy "washer", so the agent asked which appliance as well as the details that really were missing. That is a reading miss by the model, left failing.
+
+What this does and doesn't show: the tool and guard tests pass whatever the model, and the guard (not the model) still stops a booking nobody confirmed. Free tool calling with a 3B or 7B CPU model didn't work in three tries, which is a finding in itself; the agent is now an LLM-reads, code-decides design, the common production pattern when the steps are known in advance.
 
 The fake calendar's "today" is pinned with `BOOKING_TODAY` (tests use `2027-03-01`, a Monday) so "Tuesday" always means the same date. Friday 4 to 6 PM and Saturday 11 AM to 1 PM are always full, so a full window can be tested.
