@@ -88,7 +88,7 @@ Two judges apply it, switched with `JUDGE_PROVIDER`:
 
 Two honest caveats:
 
-- The labels are marked `"labelStatus": "proposed"` until the owner has reviewed every one; then they flip to `"reviewed"`.
+- The labels were drafted with the rubric and then reviewed and accepted by the owner (`"labelStatus": "reviewed"`). The first nightly runs above used them before that review, with the same scores.
 - The rule-based judge was written with these 10 cases in view, so its agreement is optimistic. Its known blind spot is in the table: it can't tell that "a lifetime warranty on all labor" is false when no number or name changes (correctness 5 against a human 2). The nightly run measures the model judge on the same 10 cases, which is the number that matters.
 
 ### First real-model runs (Dec 7, on demand in GitHub Actions)
