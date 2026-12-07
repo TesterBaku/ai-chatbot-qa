@@ -70,7 +70,7 @@ export default class EvalSummaryReporter implements Reporter {
     const md = [
       '## Chatbot eval summary',
       '',
-      `Provider: \`${process.env.LLM_PROVIDER ?? 'mock'}\` · judge: \`${process.env.JUDGE_PROVIDER ?? 'rules'}${process.env.JUDGE_PROVIDER === 'ollama' ? ` (${process.env.JUDGE_MODEL ?? 'qwen2.5:3b'})` : ''}\` · similarity: \`${process.env.SIMILARITY_BACKEND ?? 'lexical'}\` · runs per case: ${process.env.EVAL_RUNS ?? 1}${process.env.CHATBOT_FAULT ? ` · seeded fault: \`${process.env.CHATBOT_FAULT}\`` : ''}`,
+      `Provider: \`${process.env.LLM_PROVIDER ?? 'mock'}\` · judge: \`${process.env.JUDGE_PROVIDER ?? 'rules'}${process.env.JUDGE_PROVIDER === 'ollama' ? ` (${process.env.JUDGE_MODEL ?? 'qwen2.5:7b'})` : ''}\` · similarity: \`${process.env.SIMILARITY_BACKEND ?? 'lexical'}\` · runs per case: ${process.env.EVAL_RUNS ?? 1}${process.env.CHATBOT_FAULT ? ` · seeded fault: \`${process.env.CHATBOT_FAULT}\`` : ''}`,
       '',
       '| Suite | Passed | Quarantined | Gate |',
       '| --- | --- | --- | --- |',

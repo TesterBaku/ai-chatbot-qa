@@ -50,7 +50,7 @@ jobs:
       OLLAMA_EMBED_MODEL: nomic-embed-text
       # The judge is a different model family from the chatbot, so it is not grading its own writing.
       JUDGE_PROVIDER: ollama
-      JUDGE_MODEL: qwen2.5:3b
+      JUDGE_MODEL: qwen2.5:7b
       SIMILARITY_BACKEND: embedding
       EVAL_RUNS: 3
       LATENCY_BUDGET_MS: 120000

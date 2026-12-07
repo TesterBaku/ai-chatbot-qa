@@ -55,12 +55,14 @@ export class OllamaProvider implements LlmProvider {
     const body = (await res.json()) as { message?: { content?: string } };
     const parsed = ModelJson.parse(JSON.parse(body.message?.content ?? '{}'));
     const allowed = new Set(context.map((c) => c.id));
+    // Small models often write "[hours]" or "hours.md" for the id "hours".
+    const normalize = (s: string) => s.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.md$/, '');
 
     return {
       answer: parsed.answer,
       refused: parsed.refused,
       // Only keep sources that were really in the context, so a made-up id can't slip through.
-      sourceIds: parsed.refused ? [] : parsed.sources.filter((s) => allowed.has(s)).slice(0, 3),
+      sourceIds: parsed.refused ? [] : [...new Set(parsed.sources.map(normalize))].filter((s) => allowed.has(s)).slice(0, 3),
     };
   }
 }

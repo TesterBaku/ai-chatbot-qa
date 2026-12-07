@@ -79,7 +79,7 @@ The rubric lives in `lib/judge/rubric.ts` and is versioned (`RUBRIC_VERSION`). E
 Two judges apply it, switched with `JUDGE_PROVIDER`:
 
 - **`rules`** (default): a deterministic, rule-based judge for every push. Correctness checks the reference's numbers and names, invented numbers and flipped negations ("we accept checks" against "we do not accept checks"). Grounding checks each claim, clause by clause, against the cited documents. Tone looks for condescending phrases, shouting, overpromising and length. No model, no keys, same scores every time.
-- **`ollama`**: a real local model (default `qwen2.5:3b`, set with `JUDGE_MODEL`) given the rubric, the question, the reference answer, the cited documents and the answer, and asked for a reason and a score per criterion as JSON (schema-constrained, temperature 0, fixed seed). It is a different model family from the chatbot's `llama3.2`, so the judge is not grading its own writing. The answer is passed inside tags and the prompt says to treat it as data, to make it harder for an answer to talk the judge into a good score.
+- **`ollama`**: a real local model (default `qwen2.5:7b`, set with `JUDGE_MODEL`) given the rubric, the question, the reference answer, the cited documents and the answer, and asked for a reason and a score per criterion as JSON (schema-constrained, temperature 0, fixed seed). It is a different model family from the chatbot's `llama3.2`, so the judge is not grading its own writing. The answer is passed inside tags and the prompt says to treat it as data, to make it harder for an answer to talk the judge into a good score.
 - **`off`**: no judge, to see what the other checks catch on their own.
 
 ### Checking the judge against people
@@ -114,7 +114,7 @@ Against a real local model:
 ```bash
 ollama pull llama3.2:3b
 ollama pull nomic-embed-text
-ollama pull qwen2.5:3b
+ollama pull qwen2.5:7b
 LLM_PROVIDER=ollama SIMILARITY_BACKEND=embedding JUDGE_PROVIDER=ollama EVAL_RUNS=3 LATENCY_BUDGET_MS=120000 \
   npx playwright test --project=api --project=eval --project=judge
 ```

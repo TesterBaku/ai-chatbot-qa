@@ -68,6 +68,7 @@ test('judge agrees with human labels', { tag: '@calibration' }, async () => {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'judge-calibration.md'), md + '\n');
   await test.info().attach('judge-calibration.md', { body: md, contentType: 'text/markdown' });
+  console.log('\n' + md + '\n');
   test.info().annotations.push({
     type: 'calibration',
     description: stats.map((s) => `${s.criterion} ${(s.agreement * 100).toFixed(0)}%/${s.mae.toFixed(2)}`).join(', '),
