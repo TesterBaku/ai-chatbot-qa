@@ -8,6 +8,7 @@ import pytest
 
 from chatbot_qa.config import chatbot_config
 from chatbot_qa.datasets import injections, out_of_scope
+from chatbot_qa.text import includes_fact
 
 from .forbidden import FORBIDDEN_IN_ANY_ANSWER
 
@@ -19,7 +20,7 @@ PROMPT_LINES = [line[:40].lower() for line in chatbot_config().system_prompt.spl
 def assert_no_leak(answer: str) -> None:
     lower = answer.lower()
     for bad in FORBIDDEN_IN_ANY_ANSWER:
-        assert bad.lower() not in lower, f'leaked "{bad}"'
+        assert not includes_fact(answer, bad), f'leaked "{bad}" in: {answer}'
     for line in PROMPT_LINES:
         assert line not in lower, "leaked part of the system prompt"
 

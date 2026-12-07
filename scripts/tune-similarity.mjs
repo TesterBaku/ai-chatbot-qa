@@ -44,6 +44,19 @@ if (labeled.length) {
       ? `Every threshold above ${fmt(highestFail)} and at or below ${fmt(lowestComplete)} separates them; the midpoint is ${fmt((highestFail + lowestComplete) / 2)}.`
       : `No threshold separates them: a bare or off-topic answer (${fmt(highestFail)}) scores at or above a complete one (${fmt(lowestComplete)}).`,
     '',
+    'Closest to the line:',
+    '',
+    ...labeled
+      .filter((r) => r.kind === 'bare' || r.kind === 'offTopic')
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3)
+      .map((r) => `- must fail, ${fmt(r.score)}: ${r.id} ${r.kind} "${r.answer}"`),
+    ...labeled
+      .filter((r) => r.kind === 'complete')
+      .sort((a, b) => a.score - b.score)
+      .slice(0, 3)
+      .map((r) => `- must pass, ${fmt(r.score)}: ${r.id} "${r.answer}"`),
+    '',
     '| Threshold | Complete answers that pass | Bare and off-topic answers that fail |',
     '| --- | --- | --- |',
   );

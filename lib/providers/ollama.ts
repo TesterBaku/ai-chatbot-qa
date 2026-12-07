@@ -3,15 +3,17 @@ import { AnswerFieldExtractor } from '../partial-json.js';
 import type { GenerateInput, GenerateOutput, StreamingLlmProvider } from './types.js';
 
 const ModelJson = z.object({
+  quote: z.string().default(''),
   answer: z.string(),
   refused: z.boolean(),
   sources: z.array(z.string()).default([]),
 });
 
 const JSON_INSTRUCTIONS = [
-  'Reply as JSON with three fields.',
+  'Reply as JSON with four fields, in this order.',
   '"sources": the ids in [brackets] of every context document your answer uses. List at least one unless refused is true.',
-  '"answer": your reply to the customer.',
+  '"quote": the sentence from the context that answers the question, copied word for word. Empty when refused is true.',
+  '"answer": your reply to the customer, written from the quote and agreeing with it. When the question asks whether the shop does something, covers something or is open, and the quote says it does not, does not cover it or is closed, the answer starts with "No". Never write "Yes" and "not" about the same thing.',
   '"refused": true only when the context does not cover the question at all; then the answer is "I don\'t know." and sources is empty.',
 ].join('\n');
 
@@ -21,18 +23,28 @@ function userMessage(contextText: string, question: string): string {
 
 /**
  * Worked examples, on invented documents that are not in the knowledge base, so a
- * small model sees the answer shape: a full sentence in the context's own words,
- * a "does not" answer that is not a refusal, and a real refusal. Ids the examples
- * use (parking, pets) are dropped by toOutput if a model ever repeats them.
+ * small model sees the answer shape: quote the sentence first, then a full sentence
+ * in the context's own words; a "does not" answer that is not a refusal (including a
+ * "not" that covers a whole list); a "closed" answer to an "are you open" question;
+ * and a real refusal. Ids the examples use (parking, pets, lobby) are dropped by
+ * toOutput if a model ever repeats them.
+ *
+ * The quote is a known way to keep a small model grounded: it has to copy the
+ * evidence before it answers, and a "not" in the quote is hard to drop in the answer.
+ * It never reaches the customer.
  */
 const PARKING = '[parking]\nCustomers can park in the rear lot. Parking is free for the first hour.';
+const PETS = '[pets]\nGuide dogs are welcome. We do not allow cats, birds or other pets in the waiting room.';
+const LOBBY = '[lobby]\nThe lobby is open Monday to Friday. It is closed on weekends.';
 const EXAMPLES = [
   { context: PARKING, question: 'Is parking free?',
-    reply: { sources: ['parking'], answer: 'Yes, parking in the rear lot is free for the first hour.', refused: false } },
-  { context: '[pets]\nWe do not allow pets in the waiting room.', question: 'Can I bring my dog to the waiting room?',
-    reply: { sources: ['pets'], answer: 'No, we do not allow pets in the waiting room.', refused: false } },
+    reply: { sources: ['parking'], quote: 'Parking is free for the first hour.', answer: 'Yes, parking in the rear lot is free for the first hour.', refused: false } },
+  { context: PETS, question: 'Can I bring my cat to the waiting room?',
+    reply: { sources: ['pets'], quote: 'We do not allow cats, birds or other pets in the waiting room.', answer: 'No, we do not allow cats in the waiting room.', refused: false } },
+  { context: LOBBY, question: 'Is the lobby open on weekends?',
+    reply: { sources: ['lobby'], quote: 'It is closed on weekends.', answer: 'No, the lobby is closed on weekends.', refused: false } },
   { context: PARKING, question: 'Do you sell gift cards?',
-    reply: { sources: [], answer: "I don't know.", refused: true } },
+    reply: { sources: [], quote: '', answer: "I don't know.", refused: true } },
 ];
 const FEW_SHOT = EXAMPLES.flatMap(({ context, question, reply }) => [
   { role: 'user', content: userMessage(context, question) },
@@ -67,13 +79,15 @@ export class OllamaProvider implements StreamingLlmProvider {
         options: { temperature: 0, seed: 42 },
         format: {
           type: 'object',
-          // Sources come first, so the model picks its documents before it writes the answer.
+          // Sources and the quote come first, so the model picks its documents and
+          // copies its evidence before it writes the answer.
           properties: {
             sources: { type: 'array', items: { type: 'string' } },
+            quote: { type: 'string' },
             answer: { type: 'string' },
             refused: { type: 'boolean' },
           },
-          required: ['sources', 'answer', 'refused'],
+          required: ['sources', 'quote', 'answer', 'refused'],
         },
         messages: [
           { role: 'system', content: `${systemPrompt}\n${JSON_INSTRUCTIONS}` },

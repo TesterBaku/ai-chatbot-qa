@@ -93,3 +93,17 @@ def normalize_for_facts(text: str) -> str:
 def includes_fact(answer: str, fact: str) -> bool:
     """True when the answer states the fact, compared with normalize_for_facts."""
     return normalize_for_facts(fact) in normalize_for_facts(answer)
+
+
+def yes_no_mismatch(answer: str, reference: str) -> str | None:
+    """Port of yesNoMismatch in lib/text.ts: an answer that opens with the opposite
+    of the reference's "Yes" or "No" says the opposite, however right the rest is."""
+
+    def opening(text: str) -> str | None:
+        m = re.match(r"\s*(yes|no)\b", text, re.IGNORECASE)
+        return m.group(1).lower() if m else None
+
+    want, got = opening(reference), opening(answer)
+    if not want or not got or want == got:
+        return None
+    return f'answers "{got.capitalize()}" where the right answer is "{want.capitalize()}"'

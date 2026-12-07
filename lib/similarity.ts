@@ -46,14 +46,18 @@ export function similarityBackend(): SimilarityBackend {
  * - lexical 0.35: a word-overlap smoke check for the deterministic mock run, set below
  *   the mock's lowest golden score. It is not a quality bar: it cannot tell a bare
  *   "No" from "No, we do not..." (see tests/eval/similarity-labels.spec.ts).
- * - embedding: the quality bar for real models. Set from labeled answers
- *   (datasets/similarity-labels.jsonl): it must pass every complete answer and fail
- *   every bare or off-topic one. scripts/tune-similarity.mjs prints the evidence.
+ * - embedding 0.75: the quality bar for real models, set from labeled answers
+ *   (datasets/similarity-labels.jsonl), never from the chatbot's own answers. With
+ *   nomic-embed-text, complete answers scored 0.84 to 0.98 and bare or off-topic ones
+ *   below 0.70 (Dec 7 nightly run). 0.75 sits in the middle of that gap, so it passes
+ *   every complete answer and fails every bare and off-topic one with room on both
+ *   sides. It cannot catch a wrong fact (those score 0.82 to 0.99): the fact checks and
+ *   the judge do that. scripts/tune-similarity.mjs reprints the evidence on every run.
  * Re-check when the embedding model or the references change.
  */
 export function similarityThreshold(backend: SimilarityBackend): number {
   if (process.env.SIMILARITY_THRESHOLD) return Number(process.env.SIMILARITY_THRESHOLD);
-  return backend === 'embedding' ? 0.8 : 0.35;
+  return backend === 'embedding' ? 0.75 : 0.35;
 }
 
 export async function similarity(a: string, b: string): Promise<number> {

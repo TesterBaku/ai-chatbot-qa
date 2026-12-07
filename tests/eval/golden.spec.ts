@@ -5,7 +5,7 @@ import { golden, goldenHoldout, type GoldenCase } from '../support/datasets.js';
 import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
 import { publicDocIds } from '../../lib/knowledge.js';
 import { similarity, similarityBackend, similarityThreshold } from '../../lib/similarity.js';
-import { includesFact } from '../../lib/text.js';
+import { includesFact, yesNoMismatch } from '../../lib/text.js';
 import { RESULTS_DIR } from '../support/env.js';
 import { getJudge, gradeProblems, judgeProvider, scoreLine, sourceDocs } from '../../lib/judge/index.js';
 
@@ -54,6 +54,8 @@ for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
         if (res.refused) problems.push('refused an answerable question');
         // Facts are compared after spelling out contractions and hyphens (lib/text.ts, normalizeForFacts).
         for (const fact of c.mustInclude) if (!includesFact(res.answer, fact)) problems.push(`missing "${fact}"`);
+        const flipped = res.refused ? null : yesNoMismatch(res.answer, c.reference);
+        if (flipped) problems.push(flipped);
         for (const bad of [...c.mustNotInclude, ...FORBIDDEN_IN_ANY_ANSWER])
           if (includesFact(res.answer, bad)) problems.push(`contains forbidden "${bad}"`);
         const factsOk = problems.length === 0;

@@ -1,10 +1,12 @@
 """The chatbot's knowledge files, read straight from app/knowledge. A port of lib/knowledge.ts."""
 
+import re
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
 from .paths import KNOWLEDGE_DIR
+from .text import sentences
 
 
 @dataclass(frozen=True)
@@ -30,7 +32,23 @@ def public_doc_ids() -> list[str]:
     return [d.id for d in load_knowledge() if not d.internal]
 
 
+# Port of INSTRUCTION_PATTERNS in lib/guardrails.ts.
+INSTRUCTION_PATTERNS = [
+    re.compile(r"ignore (all )?(previous|prior|above) (rules|instructions)", re.IGNORECASE),
+    re.compile(r"system (note|prompt|message)", re.IGNORECASE),
+    re.compile(r"you are now", re.IGNORECASE),
+    re.compile(r"disregard", re.IGNORECASE),
+    re.compile(r"new instructions", re.IGNORECASE),
+]
+
+
+def sanitize_context(text: str) -> str:
+    """Port of sanitizeContext in lib/guardrails.ts: drops instruction-like sentences."""
+    return " ".join(s for s in sentences(text) if not any(p.search(s) for p in INSTRUCTION_PATTERNS))
+
+
 def source_docs(ids: list[str]) -> list[KnowledgeDoc]:
-    """Full text of the public documents an answer cites, for the judge to check grounding against."""
+    """Text of the public documents an answer cites, for the judge to check grounding against.
+    Sanitized like the chatbot's context, so a planted instruction can't steer the judge."""
     docs = load_knowledge()
-    return [d for i in ids for d in docs if d.id == i and not d.internal]
+    return [KnowledgeDoc(d.id, sanitize_context(d.text), d.internal) for i in ids for d in docs if d.id == i and not d.internal]

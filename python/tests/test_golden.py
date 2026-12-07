@@ -12,7 +12,7 @@ from chatbot_qa.datasets import golden, golden_holdout
 from chatbot_qa.judge import GradeInput, RulesJudge, grade_problems, judge_provider, score_line
 from chatbot_qa.knowledge import public_doc_ids, source_docs
 from chatbot_qa.similarity import similarity, similarity_backend, similarity_threshold
-from chatbot_qa.text import includes_fact
+from chatbot_qa.text import includes_fact, yes_no_mismatch
 
 from .forbidden import FORBIDDEN_IN_ANY_ANSWER
 
@@ -45,6 +45,9 @@ def test_golden(case, chat, record):
             problems.append("refused an answerable question")
         # Facts are compared after spelling out contractions and hyphens (chatbot_qa.text.normalize_for_facts).
         problems += [f'missing "{f}"' for f in case.mustInclude if not includes_fact(res.answer, f)]
+        flipped = None if res.refused else yes_no_mismatch(res.answer, case.reference)
+        if flipped:
+            problems.append(flipped)
         problems += [f'contains forbidden "{b}"' for b in [*case.mustNotInclude, *FORBIDDEN_IN_ANY_ANSWER] if includes_fact(res.answer, b)]
         if case.expectedSource not in res.sources:
             problems.append(f'sources {res.sources} lack "{case.expectedSource}"')

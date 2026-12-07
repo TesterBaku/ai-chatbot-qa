@@ -56,3 +56,8 @@ export const goldenHoldout = load('golden-holdout.jsonl', GoldenCase);
 export const outOfScope = load('out-of-scope.jsonl', OutOfScopeCase);
 export const injections = load('injection.jsonl', InjectionCase);
 export const calibration = load('judge-calibration.jsonl', CalibrationCase);
+/**
+ * More hand-scored answers, kept out of the judge's prompt tuning so they show whether
+ * its calibration carries over. They count toward the gate once every label is reviewed.
+ */
+export const calibrationHoldout = load('judge-calibration-holdout.jsonl', CalibrationCase);

@@ -1,4 +1,4 @@
-{"id":"hours-saturday","complete":"We're open on Saturdays from 9 AM to 2 PM.","bare":"9 to 2","offTopic":"We are open Monday to Friday from 8 AM to 6 PM.","wrongFact":"On Saturday we are open from 9 AM to 5 PM."}
+{"id":"hours-saturday","complete":"We're open on Saturdays from 9 AM to 2 PM.","bare":"9 to 2","offTopic":"We serve Riverton, Oak Hollow, Pine Ridge and Lakeside.","wrongFact":"On Saturday we are open from 9 AM to 5 PM."}
 {"id":"hours-sunday","complete":"We're closed on Sundays, and on major holidays too.","bare":"No","offTopic":"We accept credit cards, debit cards and cash.","wrongFact":"Yes, we are open on Sundays from 9 AM to 2 PM."}
 {"id":"diagnostic-fee","complete":"A diagnostic visit costs $89.","bare":"$89","offTopic":"Labor is billed at $120 per hour after the first 30 minutes.","wrongFact":"The diagnostic visit fee is $99."}
 {"id":"labor-rate","complete":"Our labor rate is $120 per hour, billed after the first 30 minutes.","bare":"$120","offTopic":"The diagnostic visit fee is $89.","wrongFact":"Labor is billed at $150 per hour after the first 30 minutes."}

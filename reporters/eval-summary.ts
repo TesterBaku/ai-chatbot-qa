@@ -10,6 +10,7 @@ interface Row {
   similarity?: string;
   judge?: string;
   calibration?: string;
+  calibrationProposed?: string;
   error?: string;
 }
 
@@ -34,6 +35,7 @@ export default class EvalSummaryReporter implements Reporter {
       similarity: test.annotations.find((a) => a.type === 'similarity')?.description,
       judge: test.annotations.find((a) => a.type === 'judge')?.description,
       calibration: test.annotations.find((a) => a.type === 'calibration')?.description,
+      calibrationProposed: test.annotations.find((a) => a.type === 'calibration (proposed labels)')?.description,
       error: result.error?.message?.split('\n')[0]?.slice(0, 160),
     });
   }
@@ -95,7 +97,7 @@ export default class EvalSummaryReporter implements Reporter {
 
     const scored = rows.filter((r) => r.similarity);
     if (scored.length) {
-      const all = scored.flatMap((r) => r.similarity!.split(',').map(Number));
+      const all = scored.flatMap((r) => r.similarity!.split(',').map(Number)).filter(Number.isFinite);
       md.push('', `Similarity: min ${Math.min(...all).toFixed(2)}, mean ${(all.reduce((a, b) => a + b, 0) / all.length).toFixed(2)} over ${all.length} answers.`);
     }
 
@@ -110,6 +112,8 @@ export default class EvalSummaryReporter implements Reporter {
     }
     const cal = rows.find((r) => r.calibration);
     if (cal) md.push(`Judge vs human labels (pass/fail agreement / mean abs. error): ${cal.calibration}.`);
+    const calHeldOut = rows.find((r) => r.calibrationProposed);
+    if (calHeldOut) md.push(`Judge vs proposed labels on held-out answers (reported, not a gate until reviewed): ${calHeldOut.calibrationProposed}.`);
 
     const text = md.join('\n') + '\n';
     const dir = process.env.RESULTS_DIR ?? join(process.cwd(), 'test-results');

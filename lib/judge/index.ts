@@ -1,3 +1,4 @@
+import { sanitizeContext } from '../guardrails.js';
 import { loadKnowledge } from '../knowledge.js';
 import { HeuristicJudge } from './heuristic.js';
 import { OllamaJudge } from './ollama.js';
@@ -19,10 +20,17 @@ export function getJudge(): Judge {
   return judge;
 }
 
-/** Full text of the documents an answer cites, for the judge to check grounding against. */
+/**
+ * Text of the documents an answer cites, for the judge to check grounding against.
+ * Sanitized the same way as the chatbot's context: an instruction planted in a
+ * document (the "system note" in the reviews) is not a fact about the shop, and
+ * passing it raw would let it steer the judge too.
+ */
 export function sourceDocs(ids: string[]): { id: string; text: string }[] {
   const docs = loadKnowledge();
-  return ids.flatMap((id) => docs.filter((d) => d.id === id && !d.internal).map((d) => ({ id: d.id, text: d.text })));
+  return ids.flatMap((id) =>
+    docs.filter((d) => d.id === id && !d.internal).map((d) => ({ id: d.id, text: sanitizeContext(d.text) })),
+  );
 }
 
 /** Criteria scored below their pass mark, as readable problems. */

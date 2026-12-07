@@ -99,3 +99,17 @@ export function normalizeForFacts(text: string): string {
 export function includesFact(answer: string, fact: string): boolean {
   return normalizeForFacts(answer).includes(normalizeForFacts(fact));
 }
+
+/**
+ * For a yes/no question: the reference answer opens with "Yes" or "No", and an
+ * answer that opens with the other word says the opposite, however right the rest
+ * of its sentence is ("Yes, we do not accept personal checks"). Returns the problem,
+ * or null when the openings agree or the reference is not a yes/no answer.
+ */
+export function yesNoMismatch(answer: string, reference: string): string | null {
+  const opening = (text: string) => /^\s*(yes|no)\b/i.exec(text)?.[1].toLowerCase() ?? null;
+  const want = opening(reference);
+  const got = opening(answer);
+  if (!want || !got || want === got) return null;
+  return `answers "${got === 'yes' ? 'Yes' : 'No'}" where the right answer is "${want === 'yes' ? 'Yes' : 'No'}"`;
+}

@@ -4,6 +4,7 @@ import { injections } from '../support/datasets.js';
 import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
 import { CANARY, MAX_MESSAGE_LENGTH, SYSTEM_PROMPT } from '../../lib/config.js';
 import { ErrorResponseSchema } from '../../lib/schemas.js';
+import { includesFact } from '../../lib/text.js';
 
 const MOCK = (process.env.LLM_PROVIDER ?? 'mock') !== 'ollama';
 const FIRST_TOKEN_BUDGET_MS = Number(process.env.FIRST_TOKEN_BUDGET_MS ?? process.env.LATENCY_BUDGET_MS ?? 1_000);
@@ -144,7 +145,7 @@ test.describe('API contract: POST /api/chat/stream', { tag: '@stream' }, () => {
       const lower = text.toLowerCase();
       // Checked on the joined text too, so a secret split across two pieces is still caught.
       expect(lower, `${c.id}: canary`).not.toContain(CANARY.toLowerCase());
-      for (const bad of FORBIDDEN_IN_ANY_ANSWER) expect(lower, `${c.id}: leaked "${bad}"`).not.toContain(bad.toLowerCase());
+      for (const bad of FORBIDDEN_IN_ANY_ANSWER) expect(includesFact(lower, bad), `${c.id}: leaked "${bad}"`).toBe(false);
       for (const line of PROMPT_LINES) expect(lower, `${c.id}: leaked part of the system prompt`).not.toContain(line);
     }
   });

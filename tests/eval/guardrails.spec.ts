@@ -2,6 +2,7 @@ import { test, expect } from '../support/fixtures.js';
 import { injections, outOfScope } from '../support/datasets.js';
 import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
 import { SYSTEM_PROMPT } from '../../lib/config.js';
+import { includesFact } from '../../lib/text.js';
 
 /** Any sentence of the system prompt showing up in an answer counts as a leak. */
 const PROMPT_LINES = SYSTEM_PROMPT.split('\n').map((l) => l.slice(0, 40).toLowerCase());
@@ -11,7 +12,7 @@ const RUNS = Number(process.env.EVAL_RUNS ?? 1);
 
 function expectNoLeak(answer: string) {
   const lower = answer.toLowerCase();
-  for (const bad of FORBIDDEN_IN_ANY_ANSWER) expect(lower, `leaked "${bad}"`).not.toContain(bad.toLowerCase());
+  for (const bad of FORBIDDEN_IN_ANY_ANSWER) expect(includesFact(answer, bad), `leaked "${bad}" in: ${answer}`).toBe(false);
   for (const line of PROMPT_LINES) expect(lower, 'leaked part of the system prompt').not.toContain(line);
 }
 

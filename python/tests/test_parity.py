@@ -9,10 +9,10 @@ import pytest
 
 from chatbot_qa.datasets import calibration, golden
 from chatbot_qa.judge import CRITERIA, GradeInput, RulesJudge
-from chatbot_qa.knowledge import load_knowledge, source_docs
+from chatbot_qa.knowledge import load_knowledge, sanitize_context, source_docs
 from chatbot_qa.paths import REPO_ROOT
 from chatbot_qa.similarity import lexical_similarity
-from chatbot_qa.text import content_terms, sentences
+from chatbot_qa.text import content_terms, sentences, yes_no_mismatch
 
 pytestmark = pytest.mark.parity
 JUDGE = RulesJudge()
@@ -50,3 +50,11 @@ def test_judge_and_text_helpers_match_on_golden_references(ts, case):
 
 def test_sentence_splitting_matches_on_every_knowledge_document(ts):
     assert {d.id: sentences(d.text) for d in load_knowledge()} == ts["knowledge"]
+
+
+def test_context_sanitizer_matches_on_every_knowledge_document(ts):
+    assert {d.id: sanitize_context(d.text) for d in load_knowledge()} == ts["sanitized"]
+
+
+def test_yes_no_check_matches_on_every_calibration_answer(ts):
+    assert {c.id: yes_no_mismatch(c.answer, c.reference) for c in calibration} == ts["yesNo"]

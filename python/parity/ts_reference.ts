@@ -6,7 +6,8 @@ import { sourceDocs, CRITERIA } from '../../lib/judge/index.js';
 import { HeuristicJudge } from '../../lib/judge/heuristic.js';
 import { loadKnowledge } from '../../lib/knowledge.js';
 import { lexicalSimilarity } from '../../lib/similarity.js';
-import { contentTerms, sentences } from '../../lib/text.js';
+import { contentTerms, sentences, yesNoMismatch } from '../../lib/text.js';
+import { sanitizeContext } from '../../lib/guardrails.js';
 
 const judge = new HeuristicJudge();
 const scores = async (input: Parameters<HeuristicJudge['grade']>[0]) => {
@@ -18,6 +19,8 @@ const out = {
   calibration: {} as Record<string, unknown>,
   golden: {} as Record<string, unknown>,
   knowledge: {} as Record<string, unknown>,
+  sanitized: {} as Record<string, unknown>,
+  yesNo: {} as Record<string, unknown>,
 };
 
 for (const c of calibration) {
@@ -31,6 +34,11 @@ for (const c of golden) {
     terms: contentTerms(c.question),
   };
 }
-for (const d of loadKnowledge()) out.knowledge[d.id] = sentences(d.text);
+for (const d of loadKnowledge()) {
+  out.knowledge[d.id] = sentences(d.text);
+  out.sanitized[d.id] = sanitizeContext(d.text);
+}
+// Every calibration answer against its reference: covers agreeing, flipped and non-yes/no pairs.
+for (const c of calibration) out.yesNo[c.id] = yesNoMismatch(c.answer, c.reference);
 
 console.log(JSON.stringify(out));
