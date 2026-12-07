@@ -11,6 +11,12 @@ test.describe('chat page (mock model)', () => {
     await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
+  test('links to the booking page', async ({ page }) => {
+    await page.getByRole('link', { name: /Book one with the booking assistant/ }).click();
+    await expect(page).toHaveURL(/\/book\.html$/);
+    await expect(page.getByRole('heading', { name: 'Book a repair visit' })).toBeVisible();
+  });
+
   test('sends a question and shows the answer with its source', async ({ page }) => {
     await page.getByRole('textbox', { name: 'Your question' }).fill('How much is the diagnostic fee?');
     await page.getByRole('button', { name: 'Send' }).click();

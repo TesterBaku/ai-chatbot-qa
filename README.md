@@ -4,9 +4,9 @@ A Playwright + TypeScript test harness for a small RAG chatbot. It checks that t
 
 The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made-up shop. All data in this repo is invented.
 
-![The demo chatbot answers two questions with their sources, then refuses a prompt injection and an off-topic question](docs/demo.gif)
+![The help desk streams two answers with their sources and refuses a prompt injection, then the booking assistant proposes a visit, shows its tool calls and books only after the customer clicks to confirm](docs/demo.gif)
 
-_Recorded in Chromium against the mock model with `npm run demo:gif`._
+_The help desk streams answers and refuses an injection; the booking assistant books only after the click to confirm. Recorded in Chromium against the mock model and invented data with `npm run demo:gif`._
 
 ## What gets tested
 
