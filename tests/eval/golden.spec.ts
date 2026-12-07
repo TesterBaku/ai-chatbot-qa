@@ -41,6 +41,8 @@ for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
   for (const c of set.cases) {
     test(`${c.id}: ${c.question}`, async ({ chat }) => {
       test.fixme(Boolean(c.quarantine), c.quarantine);
+      // A real judge makes up to three calls per distinct answer; leave room for every run to differ.
+      if (judgeProvider() === 'ollama') test.setTimeout(Math.max(test.info().timeout, RUNS * 150_000));
 
       const failures: string[][] = [];
       const answers: string[] = [];
