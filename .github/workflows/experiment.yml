@@ -93,6 +93,11 @@ jobs:
           ollama pull "$OLLAMA_MODEL"
           ollama pull "$OLLAMA_EMBED_MODEL"
           if [ "$JUDGE_PROVIDER" = "ollama" ]; then ollama pull "$JUDGE_MODEL"; fi
+          # Load the models into memory now, so the first test's clock measures an answer, not a model loading from disk.
+          for m in "$OLLAMA_MODEL" $([ "$JUDGE_PROVIDER" = "ollama" ] && echo "$JUDGE_MODEL"); do
+            curl -sf http://127.0.0.1:11434/api/generate -d "{\"model\":\"$m\"}" > /dev/null
+          done
+          curl -sf http://127.0.0.1:11434/api/embed -d "{\"model\":\"$OLLAMA_EMBED_MODEL\",\"input\":\"warm up\"}" > /dev/null
       - name: Run the chosen tests
         # $TESTS is split into words on purpose; it comes from the env block, not from the script text.
         run: npx playwright test $TESTS
