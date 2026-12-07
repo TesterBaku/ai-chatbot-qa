@@ -103,10 +103,6 @@ jobs:
       # The judge is a different model family from the chatbot, so it is not grading its own writing.
       JUDGE_PROVIDER: ollama
       JUDGE_MODEL: qwen2.5:7b
-      # The booking agent needs reliable multi-step tool calling, which llama3.2:3b did not
-      # manage (0 of 7 flows on Dec 7). It does not grade anything, so sharing the judge's
-      # model is fine and costs no extra download.
-      AGENT_MODEL: qwen2.5:7b
       SIMILARITY_BACKEND: embedding
       EVAL_RUNS: 3
       LATENCY_BUDGET_MS: 120000

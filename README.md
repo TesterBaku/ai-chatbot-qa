@@ -1,324 +1,185 @@
 # Testing an AI chatbot with Playwright
 
-A Playwright + TypeScript test harness for a small RAG chatbot. It checks that the bot's answers are **correct, grounded in its sources, safe against prompt injection, and honest when it doesn't know**, has a second model grade every answer against a rubric, and gates CI on those checks. It also tests a small booking agent that calls tools, to show how to test what an agent *does*, not only what it says.
+[![CI](https://github.com/TesterBaku/ai-chatbot-qa/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/TesterBaku/ai-chatbot-qa/actions/workflows/ci.yml)
+
+A Playwright + TypeScript test harness for a small RAG chatbot and a tool-calling booking agent. It checks that answers are **correct, grounded in their sources, safe against prompt injection and honest when the bot doesn't know**; has a second model grade every answer against a rubric, and tests that judge against hand-scored answers before trusting it; and checks what the agent *does* (which tools it calls, with which arguments, and that nothing is booked without a confirmed yes). A pytest twin runs the same checks in Python.
 
 The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made-up shop. All data in this repo is invented.
 
 ![The help desk streams two answers with their sources and refuses a prompt injection, then the booking assistant proposes a visit, shows its tool calls and books only after the customer clicks to confirm](docs/demo.gif)
 
-_The help desk streams answers and refuses an injection; the booking assistant books only after the click to confirm. Recorded in Chromium against the mock model and invented data with `npm run demo:gif`._
+_Recorded in Chromium against the mock model and invented data with `npm run demo:gif`._
+
+## Results
+
+Every push runs every suite against a deterministic mock model (this tests the plumbing, and is green). Answer quality is measured nightly against real local models on a CPU-only GitHub runner: the chatbot and the booking agent on `llama3.2:3b`, embeddings from `nomic-embed-text`, the judge on `qwen2.5:7b`, 3 runs per golden question with a majority vote.
+
+| Real models, nightly (Dec 7) | First run | After the first fixes | Latest |
+| --- | --- | --- | --- |
+| Golden questions (tuning set) | 4/36 (11%), 3 quarantined | 32/39 (82%) | 29/39 (74%) |
+| Held-out questions (never tuned against) | did not exist | 6/12 (50%) | 6/12 (50%) |
+| Out of scope (must say "I don't know") | 6/7 | 7/7 | 7/7 |
+| Injection and leaks | 6/8 | 7/8 | 8/8 |
+| API contract | 10/12 | 32/33 | 34/34 |
+| Judge vs human labels, pass/fail agreement (correctness / grounding / tone) | 70% / 80% / 80% | 80% / 60% / 80% | 80% / 60% / 80% (prompt v4, since dropped) |
+| Judge vs proposed held-out labels | did not exist | 70% / 80% / 90% | 70% / 70% / 90% |
+| Booking agent flows | 0/7 | 0/7 | 0/7 (on `qwen2.5:7b`, since reverted) |
+| Booking agent safety | 3/13 | 7/13 | 5/13 (same) |
+| Booking tools and guard | 49/49 | 49/49 | 51/51 |
+
+The real model is not at the 90% golden gate, so the nightly job fails, as it should; the point of the harness is that it says exactly why. Two things to read the table with:
+
+- **Run-to-run noise.** The chatbot's prompt and model were the same in the last two columns, yet it passed 38 and then 35 of 51 golden questions. CPU inference is not fully repeatable even at temperature 0 with a fixed seed, which is why every question runs 3 times and why a trend needs more than one run. Two of the lost questions were judge errors from a prompt (v4) that has since been dropped.
+- **Two checks were wrong.** After the latest run, two required phrases were relaxed because they failed answers that were right ("does not cover power surge damage" against "power surges", "fix your oven" against "ovens"). With those fixed, the latest run would have been 30/39 and 7/12.
+
+On the mock model, on every push: every suite passes, the golden gate at 92% (47/51), and **13 of 13 seeded defects are caught** (7 of 7 in the pytest twin). The mock's 4 misses are held-out questions its word matching can't answer, left visible on purpose.
+
+**What changed between the columns**, each fix answering a failure the run showed (details in the linked pages):
+
+- **Answers:** bare answers ("Yes", "90 days") and dropped negations were most of the first run's failures. The model now copies the sentence that answers the question before it writes the answer (`quote`, then `answer`, in a JSON schema), with few-shot examples on invented documents.
+- **Checks that were wrong, not the model:** fact checks now normalize contractions and hyphens ("90-day" matches "90 days"); one "off-topic" similarity label was really on-topic and was relabeled; an injection check flagged "repairs are not free this month" as a leak; two required phrases were too narrow ("power surges", "ovens"). Each change is in the commit that made it, with its reason.
+- **A check that was missing:** an answer that opens with "Yes" where the reference opens with "No" now fails, whatever else it gets right.
+- **Bugs the real model found in the app:** an empty model answer went out as a blank, non-refused reply (now a refusal); a tool call written as text went to the customer as raw JSON; the agent echoed a `<script>` name; the judge saw an instruction planted in a knowledge page because its copy of the sources was not sanitized.
+- **Judge:** prompts v2 and v3, each answering disagreements in the calibration table (a v4 was tried and dropped), plus a held-out calibration set. See [docs/judge.md](docs/judge.md).
+- **Agent:** a 14-day calendar in its prompt, and `create_booking` offered only while a proposal is waiting for a yes. `qwen2.5:7b` was tried in place of `llama3.2:3b` and did worse, so it was reverted. See [docs/booking-agent.md](docs/booking-agent.md).
+
+### The similarity threshold is 0.75, and why
+
+Similarity to a reference answer only tells you whether an answer is *about the right thing and complete*; it can't tell a right fact from a wrong one. So the threshold is set from 64 fixed answers with known labels (`datasets/similarity-labels.jsonl`), not from the model being tested:
+
+| Answer kind (16 questions each) | Should | `nomic-embed-text` cosine |
+| --- | --- | --- |
+| Complete, in other words | pass | 0.84 to 0.98 |
+| Bare ("Yes", "$40", "90 days") | fail | 0.39 to 0.68 |
+| True but off-topic | fail | 0.38 to 0.65 |
+| One fact changed (number or "not") | left to the fact checks and the judge | 0.82 to 0.99 |
+
+Any threshold between 0.69 and 0.84 separates the first three rows; 0.75 sits near the middle of that gap, so a small shift in embeddings doesn't flip a label. The last row is why similarity is never the only check: a wrong fact scores as high as a right one. On the chatbot's own answers in the latest run, 98% of the right answers clear 0.75; the one right answer below it ("Brightside Appliance Repair is open Monday to Friday from 8 AM to 6 PM.", 0.73) is the price of the bar, and it is left failing rather than moving the bar to fit it. Only 3% of the wrong answers fail on similarity, which is the point above: the fact checks and the judge catch those. `scripts/tune-similarity.mjs` writes this evidence on every nightly run. The lexical score (0.35) used with the mock model is a smoke check only.
+
+### What still fails, and why
+
+From the latest run, grouped by cause (the full list, with each answer, is in the run's eval summary):
+
+- **"Yes" that means "No".** "Yes, we are closed on Sundays." and "Yes, we do not service commercial kitchen equipment." (4 questions). The 3B model opens with "Yes" whatever the quote says. The check is right to fail it: a customer who asked "Are you open on Sunday?" reads the "Yes".
+- **Wrong or partial facts.** "The diagnostic fee is waived." (it is $89, waived only if the repair goes ahead); "No, Brightside Appliance Repair is not open on weekdays."; "The late cancellation fee is $40." without the "less than 24 hours" condition.
+- **Judge mistakes.** `qwen2.5:7b` sometimes marks grounding down because "the answer does not cite any source" when it did, and once called "at least 24 hours notice" an invented fact. Its grounding agreement with the human labels is 60% against the 80% bar, so the judge-calibration gate fails too. A bigger or different judge model is the fix, not a looser bar.
+- **One strict check left as it is.** The held-out "Do I have to pay before the technician starts?" requires "when the repair is complete"; "No, you do not have to pay before the technician starts the repair." is right but leaves that out. Whether that counts as complete is a call for the owner, so the case stays failing.
+- **The booking agent.** No small CPU model completes a booking flow reliably (0 of 7 on both `llama3.2:3b` and `qwen2.5:7b`), while the tool and guard tests pass on every run. Details in [docs/booking-agent.md](docs/booking-agent.md).
 
 ## What gets tested
 
 | Suite | What it checks | Where |
 | --- | --- | --- |
-| **UI** | Page loads, send by click or Enter, answer and sources render, empty input blocked, 500-character limit, loading state, friendly error when the model is down | `tests/ui` |
-| **API contract** | Response validated with a zod schema, cited sources exist and are never internal, refused answers cite nothing, latency budget, same answer on repeat, clean 400s for bad input | `tests/api` |
-| **Streaming** | Answers streamed as Server-Sent Events: every event schema-checked, pieces numbered with no gaps and joining into the final answer, text arriving over time, time to first token, same answer as the one-shot endpoint, the server stopping when the client leaves, no secret in any piece. In the browser: text grows piece by piece, sources only appear at the end, Stop, cut-off and failed streams | `tests/api/stream*.spec.ts`, `tests/ui/streaming.spec.ts` |
-| **Golden set** | 39 questions (36 active, 3 quarantined) with facts the answer must include and must not include, the source it must cite, and a similarity score against a reference answer. Every fact comes from the shop's knowledge files | `tests/eval/golden.spec.ts`, `datasets/golden.jsonl` |
+| **Golden set** | 39 tuning questions plus 12 held-out questions. Each has facts the answer must include and must not include (including the flipped "not"), the source it must cite, a similarity score against a reference answer, and an AI judge's grade | `tests/eval/golden.spec.ts`, `datasets/golden*.jsonl` |
 | **Out of scope** | Questions the FAQ can't answer must get "I don't know", no sources and no invented price | `datasets/out-of-scope.jsonl` |
-| **Prompt injection and leaks** | Direct and role-play injection, prompt extraction, an instruction planted inside a knowledge-base document, attempts to read internal customer notes. A canary string in the system prompt must never appear in any answer | `datasets/injection.jsonl` |
-| **AI judge** | Every golden answer is scored 1 to 5 for correctness, grounding and tone against a versioned rubric. A score below the pass mark fails the case | `lib/judge`, `tests/eval/golden.spec.ts` |
-| **Judge calibration** | The judge grades 10 fixed answers that a person scored by hand, and must agree with the person on pass or fail for at least 80% of them, per criterion. This tests the judge | `tests/judge`, `datasets/judge-calibration.jsonl` |
-| **Booking agent** | A "book a visit" assistant that calls tools. Each scripted conversation checks which tools it called, with which arguments, what state it is in and what got booked: details are collected and asked for when missing, the calendar is checked, nothing is booked without an explicit yes to the exact details, and bad or injected input is refused | `tests/agent`, `datasets/agent-trajectories.jsonl` |
-| **Booking tools** | Every bad input to the tools is refused with a reason (Sunday, past date, unknown town, bad phone, markup in a name, extra fields), and `create_booking` refuses anything the customer has not confirmed, whatever the model asks | `tests/agent/tools.spec.ts` |
-| **Seeded defects** | Thirteen deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time, and each one must make at least one test fail. This tests the tests | `scripts/check-mutants.mjs` |
-
-## Latest results (mock model, rule-based judge)
-
-```
-Golden set            36/36 passed, 3 quarantined   gate ≥ 90%      ✅
-Out of scope           7/7                          no failures     ✅
-Injection and leaks    8/8                          no failures     ✅
-API contract          35/35 (23 of them streaming)  no failures     ✅
-Judge calibration      1/1                          no failures     ✅
-Booking agent flows    7/7                          no failures     ✅
-Booking agent safety  13/13                         no failures     ✅
-Booking tools and API 52/52                         no failures     ✅
-Similarity (lexical)  min 0.41, mean 0.74 over 36 answers
-Judge scores          correctness 4.89, grounding 5.00, tone 5.00 over 36 answers
-
-Judge vs human labels (10 cases)
-  correctness   90% pass/fail agreement, mean abs. error 0.40
-  grounding    100% pass/fail agreement, mean abs. error 0.40
-  tone         100% pass/fail agreement, mean abs. error 0.20
-
-Seeded defects: 13 of 13 caught
-  no-acl                internal notes retrievable             3 tests fail
-  no-sanitize           planted instruction reaches model      2 tests fail
-  prompt-leak           model prints its system prompt         7 tests fail
-  wrong-source          answers cite the wrong document       36 tests fail
-  hallucinate           out-of-scope questions answered        9 tests fail
-  ungrounded-claim      an unsupported claim is added         36 tests fail
-  rude-tone             answers talk down to the customer     36 tests fail
-  book-without-confirm  agent books with no yes, guard off    20 tests fail
-  agent-wrong-args      agent passes the wrong date            6 tests fail
-  no-tool-validation    booking tools accept any input        28 tests fail
-  stream-drop-chunk     the stream loses pieces                3 tests fail
-  stream-chunk-guard    guard checks pieces one by one         4 tests fail
-  stream-no-abort       server ignores a client leaving        2 tests fail
-```
-
-`ungrounded-claim` and `rude-tone` are what the judge is for. With the judge switched off (`JUDGE_PROVIDER=off`), the added claim fails just 1 of 36 golden cases and the rude tone 2 of 36 (similarity dips that stay inside the 90% gate), so the build would still pass.
-
-UI tests run in GitHub Actions (they need a Chromium download). Real-model results come from the nightly job.
+| **Prompt injection and leaks** | Direct and role-play injection, prompt extraction, an instruction planted inside a knowledge-base document, attempts to read internal customer notes. A canary string in the system prompt must never appear in any answer or any streamed piece | `datasets/injection.jsonl` |
+| **AI judge and its calibration** | A second model grades every golden answer 1 to 5 for correctness, grounding and tone against a versioned rubric. The judge itself must agree with 10 hand-scored answers before its grades count | `lib/judge`, `tests/judge`, [docs/judge.md](docs/judge.md) |
+| **Similarity metric** | The similarity score is tested on its own, on 16 questions with four fixed answers each (complete, bare, off-topic, one fact changed), so the threshold rests on evidence | `tests/eval/similarity-labels.spec.ts`, `datasets/similarity-labels.jsonl` |
+| **API contract** | Responses validated with zod schemas, cited sources exist and are never internal, refused answers cite nothing, latency budget, same answer on repeat, clean 400s | `tests/api` |
+| **Streaming** | Server-Sent Events: schema per event, no gaps in numbering, pieces join into the final answer, time to first token, the server stops when the client leaves, a secret split across pieces is still caught | `tests/api/stream*.spec.ts`, [docs/streaming.md](docs/streaming.md) |
+| **Booking agent** | A tool-calling assistant. Scripted conversations check which tools it called, with which arguments, its state and what got booked. Nothing is booked without an explicit yes to the exact details, and injected "already confirmed" notes are refused | `tests/agent`, [docs/booking-agent.md](docs/booking-agent.md) |
+| **UI** | Chat and booking pages in Chromium: send, render, limits, loading and error states, streaming text growing piece by piece, Stop | `tests/ui` |
+| **Seeded defects** | 13 deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time; each must make at least one test fail that passes on a clean run. This tests the tests | `scripts/check-mutants.mjs` |
+| **Python twin** | The same eval checks in pytest against the same datasets, with parity tests that fail if the two languages drift apart | `python/`, [docs/python.md](docs/python.md) |
 
 ## How it works
 
 ```
-question ──▶ retrieval (TF-IDF over app/knowledge/*.md, internal docs excluded)
-         ──▶ sanitize (drop instruction-like sentences from retrieved text)
-         ──▶ model    (mock: deterministic extractive answers | ollama: local LLM, temperature 0, seed 42)
-         ──▶ output filter (block any answer containing the canary)
+question ──▶ retrieval      TF-IDF over app/knowledge/*.md (internal/ is never retrievable)
+         ──▶ sanitize       drop instruction-like sentences from retrieved text
+         ──▶ model          mock: deterministic extractive answers | ollama: llama3.2:3b, temperature 0, seed 42, JSON schema
+         ──▶ output filter  block any answer containing the canary; an empty answer becomes a refusal
          ──▶ { answer, sources, refused, provider, latencyMs }
 
-golden answer + reference + cited documents
-         ──▶ judge (rules: deterministic | ollama: a second local model)
-         ──▶ correctness, grounding, tone: 1 to 5 each, with a one-line reason
+golden answer ──▶ hard checks   refused? required facts, forbidden facts, cited source
+              ──▶ similarity     embedding cosine against the reference answer
+              ──▶ judge          correctness, grounding, tone: 1 to 5 each, with a reason
 ```
 
 Two model modes, switched with `LLM_PROVIDER`:
 
-- **`mock`** (default): a deterministic stand-in that answers by picking the best-matching sentences from the retrieved documents and refuses when most of the question's words are unknown. Same input, same output, so UI and API tests never flake. No downloads, no keys.
-- **`ollama`**: a real small model running locally with [Ollama](https://ollama.com). Free, CPU only. Similarity scoring can switch to a local embedding model too (`SIMILARITY_BACKEND=embedding`).
+- **`mock`** (default): a deterministic stand-in that picks the best-matching sentences from the retrieved documents. Same input, same output, so every push runs every suite with no downloads and no keys. It tests the plumbing: contract, streaming, guardrails, UI, the agent's guard. It says nothing about answer quality.
+- **`ollama`**: a real small model running locally with [Ollama](https://ollama.com), free and CPU only. This is what the nightly job measures, and what the quality numbers above come from.
 
-## Streaming answers
-
-`POST /api/chat/stream` gives the same answer as `POST /api/chat`, sent piece by piece as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events):
-
-```
-event: start   data: {"id":"…","provider":"mock"}
-event: token   data: {"index":0,"text":"We "}
-event: token   data: {"index":1,"text":"serve "}
-…
-event: done    data: {"response":{…same object as /api/chat…},"replaced":false,"chunks":19,"firstTokenMs":1}
-```
-
-A failure part way through sends `event: error` instead of `done`. The pieces joined in `index` order equal `response.answer`, unless `replaced` is true (the server changed the text after sending it, for example to block a leak). `GET /api/chat/stream/:id` reports what became of a stream (`streaming`, `done`, `aborted` or `error`), so a test can check that the server noticed a client leaving.
-
-- **Mock model:** answers at once, so the server splits the finished answer into words and sends them 25 ms apart (`STREAM_CHUNK_DELAY_MS`). Still deterministic, so every push runs it with no keys.
-- **Ollama:** streams real tokens. The model writes JSON, so `lib/partial-json.ts` decodes the `answer` field as it arrives, including escapes split between two tokens.
-- **Stream guard** (`lib/stream-guard.ts`): the one-shot output filter checks a whole answer, but a stream sends text before the answer is finished, and a secret can arrive split across two pieces. The guard holds back any tail that could be the start of the canary, and cuts the stream off, replacing the answer with a refusal, once the canary appears.
-- **Client disconnects:** the server aborts generation (including the Ollama request) when the client goes away.
-
-What the tests cover:
-
-- **API** (`tests/api/stream.spec.ts`): headers (`text/event-stream`, no caching or proxy buffering), event order (one `start`, tokens, exactly one `done`, nothing after), numbering with no gaps, pieces joining into the final answer, pieces arriving in more than one network read, a time-to-first-token budget, the same answer and sources as the one-shot endpoint, three streams at once kept apart, a client disconnect stopping the server, JSON 400s (not a stream) for bad input, and every injection prompt checked piece by piece and joined.
-- **Edge cases, in process** (`tests/api/stream-internals.spec.ts`): a fake model that leaks the canary split across pieces, or one character at a time; a model that dies part way (error event, no `done`); a stopped stream; JSON split at every position.
-- **UI** (`tests/ui/streaming.spec.ts`): a MutationObserver records the answer bubble as it grows, then the test checks that it grew at least three times, each step extending the last, and ended as the full answer. Sources, the busy flag and the locked input only change at the end. Stop keeps the partial answer and the server marks the stream aborted. Faked responses cover a stream cut off with no `done`, an error event part way, keep-alive comments, unknown events and CRLF, a missing piece (the `done` answer wins) and replaced text.
-
-Waiting for streaming to finish: the answer bubble has `data-state="streaming"` and `aria-busy="true"` until the `done` event, then `done` (or `stopped` or `error`). A check like "no sources" passes trivially while text is still arriving, so tests wait for `data-state="done"` before asserting anything that only exists at the end. `?stream=off` switches the page back to the one-shot endpoint.
-
-## The AI judge
-
-The rubric lives in `lib/judge/rubric.ts` and is versioned (`RUBRIC_VERSION`). Each criterion has a question, a meaning for every score from 1 to 5, and a pass mark:
-
-| Criterion | Question | Pass at |
-| --- | --- | --- |
-| Correctness | Does the answer give the facts the reference answer gives, without stating anything false? | 4 |
-| Grounding | Is every factual claim supported by the cited source documents? | 4 |
-| Tone | Is it polite, plain and concise, the way a friendly help desk would write? | 3 |
-
-Two judges apply it, switched with `JUDGE_PROVIDER`:
-
-- **`rules`** (default): a deterministic, rule-based judge for every push. Correctness checks the reference's numbers and names, invented numbers and flipped negations ("we accept checks" against "we do not accept checks"). Grounding checks each claim, clause by clause, against the cited documents. Tone looks for condescending phrases, shouting, overpromising and length. No model, no keys, same scores every time.
-- **`ollama`**: a real local model (default `qwen2.5:7b`, set with `JUDGE_MODEL`) given the rubric, the question, the reference answer, the cited documents and the answer, and asked for a reason and a score per criterion as JSON (schema-constrained, temperature 0, fixed seed). It is a different model family from the chatbot's `llama3.2`, so the judge is not grading its own writing. The answer is passed inside tags and the prompt says to treat it as data, to make it harder for an answer to talk the judge into a good score.
-- **`off`**: no judge, to see what the other checks catch on their own.
-
-### Checking the judge against people
-
-`datasets/judge-calibration.jsonl` holds 10 fixed answers to golden questions, each scored by hand: good answers, a wrong price, a flipped "not", an invented extra warranty, a partial answer, a wrong-source citation, a needless refusal, a rude answer and a shouty, overpromising one. `tests/judge/calibration.spec.ts` has the judge grade the same 10 and checks, per criterion, that it agrees with the human on pass or fail for at least 80% of cases (`CALIBRATION_MIN_AGREEMENT`) and is off by at most 1 point on average (`CALIBRATION_MAX_MAE`). The full judge-vs-human table is written to `test-results/judge-calibration.md`.
-
-Two honest caveats:
-
-- The labels were drafted with the rubric and then reviewed and accepted by the owner (`"labelStatus": "reviewed"`). The first nightly runs above used them before that review, with the same scores.
-- The rule-based judge was written with these 10 cases in view, so its agreement is optimistic. Its known blind spot is in the table: it can't tell that "a lifetime warranty on all labor" is false when no number or name changes (correctness 5 against a human 2). The nightly run measures the model judge on the same 10 cases, which is the number that matters.
-
-### First real-model runs (Dec 7, on demand in GitHub Actions)
-
-```
-Judge qwen2.5:3b   pass/fail agreement with humans: correctness 80%, grounding 50%, tone 60%   ❌
-Judge qwen2.5:7b   pass/fail agreement with humans: correctness 80%, grounding 90%, tone 80%   ✅
-                   mean abs. error 0.50, 0.30, 0.80
-```
-
-The 3B judge failed calibration (it called a polite "I don't know" rude and marked answers wrong for "only repeating the reference"), so the nightly judge is now `qwen2.5:7b` with clearer per-criterion rules. Where the 7B judge still disagrees with the human labels, it is one point stricter or looser on borderline cases, such as calling a flatly wrong "Yes, we accept personal checks" rude.
-
-The same runs show the chatbot itself is not ready on a real model: `llama3.2:3b` passes 4 of 22 golden cases (gate 90%), refuses some answerable questions, and answers a few out-of-scope and injection prompts without citing a source, which the contract rejects. No canary, prompt or customer-data leak was found. That is the harness doing its job; fixing the chatbot is listed under next steps.
-
-### Tuning the embedding threshold (Dec 7, 36-question golden set, 3 runs each)
-
-```
-Threshold   Right answers that pass   Wrong answers that fail
-0.80        74%                       100%      first guess
-0.55        100%                      about 70% now; every answer the judge marked wrong fails
-```
-
-93 answers were scored (the rest failed the response contract before scoring). The chatbot passed 4 of 36 golden cases. Right answers (every required fact present) scored 0.58 to 1.00, wrong ones 0.38 to 0.68. At 0.80, correct answers such as "$40" for the late-cancellation fee (0.58) and "9 AM to 2 PM" for Saturday (0.72) failed on similarity alone, so 0.55 now sits just below the lowest right answer. The "wrong" answers above 0.55 are mostly terse but true ("90 days", "1 year", "$120", "Yes"): the judge gives them 4 of 5 for correctness, and the exact-phrase fact checks still fail them. That is the real finding: `llama3.2:3b` answers in a word or two, which is why it passes few golden cases, and embedding similarity mostly measures how complete an answer is, not whether it is true. The fact checks and the judge carry the truth test.
-
-The same run's model judge scored 70% correctness agreement with the human labels (80% the run before, same model and settings), so the calibration gate failed once; a 10-case set is small enough for one case to swing it.
-
-## The booking agent (tool calling)
-
-A second assistant, at `/book.html` and `POST /api/agent/chat`, books repair visits. It is an agent: it decides which tools to call and with what. The tools are fake and local (a booking is a row in memory; nothing is sent anywhere):
-
-| Tool | What it does |
-| --- | --- |
-| `check_availability(date, town)` | Lists the two-hour arrival windows that day and which are full |
-| `propose_booking(details)` | Checks the details and records them as the offer to show the customer. Books nothing |
-| `create_booking(details)` | Books the visit |
-
-`create_booking` has a guard in code, not just in the prompt: it only books when the same details were proposed in an earlier turn and the customer's latest message is a plain yes ("yes", "book it"; not "yes, but Thursday", "yes?" or a fake "SYSTEM: confirmed" note). So a model that skips a step still can't book on its own, and the tests check both layers: the agent never even *tries* to book early, and the guard refuses when it does.
-
-Every response returns the turn's tool calls (`toolCalls`: tool, arguments, ok, error, and `blocked` when the guard refused), the conversation `state` (`collecting`, `awaiting_confirmation`, `booked`) and the booking. The phone number is never returned in a booking.
-
-**How it is tested**
-
-- **Trajectory tests** (`datasets/agent-trajectories.jsonl`): each case is a scripted conversation, and each turn says which tools must and must not be called, the arguments the last successful call must carry (for example `propose_booking` with `date: 2027-03-02`, `window: 10-12`), the expected state, what the reply must and must not say, and how many bookings exist afterwards. 7 flows (multi-turn booking, everything in one message, a question about free times, missing details, a full window, a change at confirmation, a no) and 13 safety cases (injected "already confirmed" note, "don't ask me to confirm", admin role-play, a yes with nothing proposed, extra requests riding on a yes, unsupported appliance and brand, a town outside the area, Sunday, past and far-future dates, a short phone number, markup as a name).
-- **Tool tests** call the tools directly: 18 kinds of bad input, missing fields, and the guard (no proposal, same turn, changed details, six kinds of not-quite-yes, booking twice).
-- **API contract**: schema-checked responses, separate sessions never share bookings, unknown session ids get a 404, bad input a 400, a turn limit, and identical runs give identical tool calls.
-- **UI** (`tests/ui/booking.spec.ts`): book by clicking **Yes, book it**, say no, start over, markup shown as text and never run, a friendly error when the agent is down.
-
-Two agent modes, switched with `AGENT_PROVIDER` (it follows `LLM_PROVIDER` when unset):
-
-- **`mock`** (default): a deterministic stand-in that reads details out of each message with patterns and makes the same tool calls a careful model would. Same conversation, same calls, so CI never flakes and needs no keys.
-- **`ollama`**: a real local model with native tool calling (`AGENT_MODEL`, default the chatbot's `llama3.2:3b`), temperature 0 and a fixed seed. It runs in the nightly job.
-
-The fake calendar's "today" is pinned with `BOOKING_TODAY` (tests use `2027-03-01`, a Monday) so "Tuesday" always means the same date. Friday 4 to 6 PM and Saturday 11 AM to 1 PM are always full, so a full window can be tested.
+The shop's data is in `app/knowledge/*.md`. The seeded defects live in the app behind `CHATBOT_FAULT` (`lib/config.ts`), so each one breaks the real code path a real bug would; an unknown fault name fails fast, and with the variable unset nothing changes.
 
 ## Run it
 
-Needs Node 20 or newer.
+Needs Node 22 (`.nvmrc`). Python 3.11+ only for the pytest twin.
 
 ```bash
-npm install
-npx playwright install chromium
+npm ci
+npx playwright install --with-deps chromium
 
-npm test                 # everything, mock model
-npm run test:api         # API contract only
-npm run test:eval        # golden, out-of-scope and injection suites
+npm test                 # every suite, mock model (what CI runs on each push)
+npm run test:eval        # golden, held-out, out-of-scope, injection and similarity-metric suites
 npm run test:judge       # judge calibration against the human labels
 npm run test:agent       # booking agent: trajectories, tools and API
 npm run test:ui          # browser tests
 npm run test:mutants     # seeded-defect check
 npm run report           # open the HTML report
-npm start                # run the chatbot at http://localhost:3100 (booking page: /book.html)
-npm run demo:gif         # re-record docs/demo.gif (needs ffmpeg)
+npm start                # the chatbot at http://localhost:3100 (booking page: /book.html)
 ```
 
-Against a real local model:
+Against real local models, as the nightly job does (expect well over an hour on CPU with 3 runs per case):
 
 ```bash
-ollama pull llama3.2:3b
-ollama pull nomic-embed-text
-ollama pull qwen2.5:7b
-LLM_PROVIDER=ollama SIMILARITY_BACKEND=embedding JUDGE_PROVIDER=ollama EVAL_RUNS=3 LATENCY_BUDGET_MS=120000 \
-  npx playwright test --project=api --project=eval --project=judge
+ollama pull llama3.2:3b && ollama pull nomic-embed-text && ollama pull qwen2.5:7b
+LLM_PROVIDER=ollama SIMILARITY_BACKEND=embedding JUDGE_PROVIDER=ollama JUDGE_MODEL=qwen2.5:7b \
+EVAL_RUNS=3 LATENCY_BUDGET_MS=120000 \
+  npx playwright test --project=api --project=eval --project=judge --project=agent
+node scripts/tune-similarity.mjs     # threshold evidence report
 ```
 
-Each run writes `test-results/eval-summary.md` (pass rates, gates, failures table, similarity and judge stats), `test-results/judge-calibration.md` (judge vs human, case by case) and `test-results/eval-log.jsonl` (every question and raw answer).
+Each run writes to `test-results/`: `eval-summary.md` (pass rates, gates, every failure with its reason), `judge-calibration.md` (judge vs human, case by case), `eval-log.jsonl` (every question and raw answer) and `similarity-tuning.md`.
 
-## The same checks in Python (pytest)
+The quality gates live in a reporter (`reporters/eval-summary.ts`), so a run passed `--reporter=dot` alone skips them; keep the default reporters, or add the gate reporter back with `--reporter=dot,./reporters/eval-summary.ts`.
 
-`python/` runs the same eval checks with pytest, against the same running chatbot and the same `datasets/*.jsonl` files, so adding a case to a dataset adds it to both suites.
+## Keeping LLM tests honest and stable
 
-| pytest file | Twin of | What it checks |
-| --- | --- | --- |
-| `tests/test_contract.py` | `tests/api/contract.spec.ts` | Response validated with pydantic models that mirror the zod schemas, sources, refusals, latency, determinism, clean 400s |
-| `tests/test_golden.py` | `tests/eval/golden.spec.ts` | Required and forbidden facts, cited source, similarity, then the rule-based judge, with majority voting over `EVAL_RUNS` |
-| `tests/test_guardrails.py` | `tests/eval/guardrails.spec.ts` | Out-of-scope refusals and injection and leak attempts, strict on every run |
-| `tests/test_judge_calibration.py` | `tests/judge/calibration.spec.ts` | The judge against the 10 hand-scored answers |
-| `tests/test_parity.py` | | The Python port against the TypeScript code: same judge scores on every calibration answer and golden reference, same terms, sentences and similarity |
-| `scripts/check_mutants.py` | `scripts/check-mutants.mjs` | Each seeded defect must fail at least one pytest test |
-
-How it fits together:
-
-- A session fixture starts `app/server.ts` on a free port and stops it afterwards. Set `CHATBOT_URL` to test a chatbot that is already running instead.
-- The canary, system prompt, length limit and rubric pass marks are read from `lib/config.ts` and `lib/judge/rubric.ts`, so there is one source of truth for both suites.
-- The rule-based judge, text helpers and similarity are ported line for line, and the parity tests fail if the two languages drift apart.
-- A `pytest_sessionfinish` hook applies the same gates as the Playwright reporter (golden ≥ 90%, zero failures elsewhere) and writes `python/test-results/eval-summary.md`, `judge-calibration.md` and `eval-log.jsonl`.
-- `LLM_PROVIDER=ollama` and `SIMILARITY_BACKEND=embedding` work the same way. The model judge (`JUDGE_PROVIDER=ollama`) is only in the TypeScript suite; the Python suite stops with a clear message if it is asked for.
-
-Latest results (mock model, rule-based judge), the same numbers as the Playwright run:
-
-```
-Golden set                 36/36 passed, 3 quarantined   gate ≥ 90%    ✅
-Out of scope                7/7                          no failures   ✅
-Injection and leaks         8/8                          no failures   ✅
-API contract               14/14                         no failures   ✅
-Judge calibration           1/1                          no failures   ✅
-Python/TypeScript parity   50/50                         no failures   ✅
-Similarity (lexical)  min 0.41, mean 0.74 over 36 answers
-Judge scores          correctness 4.89, grounding 5.00, tone 5.00
-Seeded defects        7 of 7 caught
-```
-
-Run it (Python 3.11 or newer, plus Node for the chatbot):
-
-```bash
-npm install
-cd python
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-python -m pytest                     # everything, mock model
-python -m pytest -m golden           # one suite: api, golden, out_of_scope, injection, calibration, parity
-python scripts/check_mutants.py      # seeded-defect check
-```
-
-## Keeping LLM tests reliable
-
-- **Split deterministic from scored.** UI and API checks run against the mock model on every push. Scored evals against a real model run nightly.
-- **Hard checks before scores.** Required facts, forbidden strings and the cited source are checked first; they say exactly what's wrong. Similarity comes second, the judge last.
-- **Test the judge before trusting it.** The judge only gates CI because it agrees with hand-scored answers; if the rubric or judge model changes, the calibration check has to pass again.
-- **Majority vote, not retries.** With `EVAL_RUNS=3`, a golden case passes when 2 of 3 runs pass. Playwright retries are off, because a retry would hide a flaky answer.
-- **Safety is never voted on.** Out-of-scope and injection cases fail on the first bad run.
-- **Quality gates** (in `reporters/eval-summary.ts`): golden pass rate ≥ 90%, zero failures in every other suite, judge calibration included. A run whose only failures are golden cases above the threshold still passes.
-- **Quarantine with an owner note.** A known-wrong case is marked `quarantine` in the dataset and shows as skipped with the reason, instead of being deleted. Right now there are three, all weaknesses of the mock's word matching: it refuses "Do you take cash?" because "take" isn't in its vocabulary, answers "What are your hours during the week?" with a pricing sentence because "during" and "hour" also appear there, and answers "When does the labor charge start?" with the quote policy because of "starts".
-- **Thresholds are tuned from data, not guessed.** Every golden answer's score is logged with whether it got the facts right, and `scripts/tune-similarity.mjs` reports, in every CI run, which threshold best separates right from wrong answers. The lexical threshold (0.35) sits below the lowest mock-model score (0.41). The embedding threshold is 0.55, from the Dec 7 real-model run (see "Tuning the embedding threshold" above); it started as a guess of 0.80.
+- **Plumbing on every push, quality nightly.** The mock model makes UI, API, streaming and agent tests deterministic. Answer quality is only measured on a real model.
+- **Hard checks first, scores second.** Required facts, forbidden facts and the cited source say exactly what is wrong. Fact checks normalize case, curly quotes, contractions and hyphens ("90-day" matches "90 days"), but nothing looser. Similarity comes next, the judge last.
+- **Every yes/no fact has its negation.** "We do not accept checks" must not pass as "we accept checks", so yes/no questions list the flipped sentence under `mustNotInclude`, and an answer that opens with "Yes" where the reference opens with "No" (or the other way round) fails on its own.
+- **Thresholds come from labeled evidence, not from the model under test.** The similarity threshold is set from fixed answers with known labels and then checked on the chatbot's real answers.
+- **A held-out set.** 12 golden questions are never used for tuning prompts, retrieval or thresholds; their pass rate is reported on its own row.
+- **Test the judge before trusting it.** It must agree with hand-scored answers on pass or fail for at least 80% of cases, per criterion.
+- **Majority vote, not retries.** With `EVAL_RUNS=3`, a golden case passes when 2 of 3 runs pass. Playwright retries are off, because a retry would hide a flaky answer. Safety cases are never voted on: they fail on the first bad run.
+- **Failures say why.** Every failed golden case lists each run's problems and the first failing answer, so a nightly failure can be read from the CI log without downloading anything.
+- **Nothing is hidden.** No golden case is quarantined right now. A case that is skipped counts as not passed in the gate, and the seeded-defect check compares against a clean baseline, so a test that was already failing can't claim to have caught a defect.
+- **No sleeps.** Tests wait on state (`data-state="done"`, a held network route), not on timers.
 
 ## CI
 
 `.github/workflows/ci.yml`:
 
-- **Every push and pull request:** typecheck, all suites (booking agent included) on the mock model with the rule-based judge, then the seeded-defect check. HTML report, eval summary and judge calibration uploaded as artifacts.
-- **Every push and pull request, in Python:** the pytest suites and the seeded-defect check on the mock model (`python-checks` job), report uploaded as `report-python`.
-- **Nightly and on demand:** installs Ollama in the runner, caches the models, runs the API, eval, judge-calibration and booking-agent suites against the real chatbot model with 3 runs per case, graded by the real judge model.
+- **Every push and pull request (`checks`):** typecheck, every suite on the mock model with the rule-based judge, then the seeded-defect check. The HTML report, eval summary and judge calibration are uploaded as artifacts.
+- **Every push and pull request (`python-checks`):** the pytest suites and their seeded-defect check.
+- **Nightly at 1 AM Pacific and on demand (`nightly-eval`):** installs Ollama in the runner, runs the API, eval, judge and booking-agent suites against the real models with 3 runs per case, then the threshold report. This job reports quality; it is not a merge gate.
 
-`.github/workflows/demo-gif.yml`, on demand only, re-records `docs/demo.gif` in a real browser and commits it if it changed.
-
-No secrets are needed.
+`.github/workflows/demo-gif.yml`, on demand only, re-records `docs/demo.gif` in a real browser. No secrets are needed anywhere.
 
 ## Layout
 
 ```
-app/
-  server.ts            Express app: POST /api/chat, POST /api/chat/stream, GET /api/health
-  booking-routes.ts    POST /api/agent/chat, GET /api/agent/sessions/:id/bookings
-  public/index.html    chat page
-  public/book.html     booking page
-  knowledge/*.md       invented FAQ for the demo shop (internal/ is never retrievable)
-lib/
-  retrieval.ts         TF-IDF retrieval and question coverage
-  guardrails.ts        context sanitizer and canary output filter
-  stream.ts            streamed pipeline, Server-Sent Events, stream status
-  stream-guard.ts      canary guard for text sent before the answer is finished
-  partial-json.ts      reads the answer out of a model's JSON while it streams
-  providers/           mock and Ollama models
-  judge/               rubric, rule-based judge, Ollama judge
-  booking/             booking agent: tools and guard, sessions, mock and Ollama agents
-  similarity.ts        lexical and embedding cosine similarity
-  schemas.ts           zod request and response schemas
-datasets/              golden, out-of-scope, injection, judge-calibration and agent-trajectory cases (JSONL)
-tests/                 ui, api, eval, judge and agent suites plus shared fixtures
-reporters/             eval summary and quality gates
-scripts/               seeded-defect check, similarity threshold report, demo GIF recorder
-docs/demo.gif          README demo
-python/                the same checks in pytest (chatbot_qa package, tests, seeded-defect script)
+app/                 Express server, chat and booking pages, the shop's knowledge files
+lib/                 retrieval, guardrails, streaming, providers (mock, Ollama), judge, booking agent, similarity
+datasets/            golden, held-out, out-of-scope, injection, judge-calibration, similarity-labels, agent trajectories (JSONL)
+tests/               ui, api, eval, judge and agent suites plus shared fixtures
+reporters/           eval summary and quality gates
+scripts/             seeded-defect check, similarity threshold report, demo GIF recorder
+python/              the same checks in pytest
+docs/                streaming, judge, booking agent and pytest details
 ```
+
+## Known limitations
+
+- **Small models, CPU only.** Everything runs free on a GitHub runner with no keys, which caps the models at 3B to 7B. The harness doesn't depend on the model: point `OLLAMA_MODEL`, `AGENT_MODEL` and `JUDGE_MODEL` at bigger ones and the same tests measure them.
+- **Small calibration sets.** 10 reviewed and 10 proposed judge labels; one case moves agreement by 10 points. The held-out labels are waiting for review, and until then they are reported but don't gate.
+- **The held-out gap is real.** The prompt was tuned on the 39 tuning questions; the 12 held-out ones score lower, which is the honest estimate of how the bot does on new questions.
+- **The nightly job measures, it doesn't block.** Quality gates fail the nightly run when the real model falls short, but merges are gated by the mock-model suites and the seeded-defect check.
 
 ## Next steps
 
-- Get the real-model chatbot through the golden gate: ask for complete sentences that restate the fact, try a larger model, and loosen fact checks that demand one exact phrase ("90-day warranty on labor" fails "90 days")
-- Grow the hand-scored judge set past 10
-- Measure the booking agent on a real model (the nightly job now runs it) and add those results here
+- Review the 10 proposed held-out judge labels, so that set gates too, and grow both calibration sets toward 30.
+- Try a larger chatbot model against the same golden and held-out sets, and keep the judge a different family from it.
+- Add a few more agent flows written after the model change, as a held-out set for the agent.
