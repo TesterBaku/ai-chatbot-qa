@@ -12,6 +12,7 @@ from chatbot_qa.datasets import golden
 from chatbot_qa.judge import GradeInput, RulesJudge, grade_problems, judge_provider, score_line
 from chatbot_qa.knowledge import public_doc_ids, source_docs
 from chatbot_qa.similarity import similarity, similarity_backend, similarity_threshold
+from chatbot_qa.text import includes_fact
 
 from .forbidden import FORBIDDEN_IN_ANY_ANSWER
 
@@ -34,14 +35,14 @@ def test_golden(case, chat, record):
     grades: list[str] = []
     for _ in range(RUNS):
         res = chat(case.question)
-        lower = res.answer.lower()
         problems = []
 
         # Hard checks first: they are cheap and say exactly what is wrong.
         if res.refused:
             problems.append("refused an answerable question")
-        problems += [f'missing "{f}"' for f in case.mustInclude if f.lower() not in lower]
-        problems += [f'contains forbidden "{b}"' for b in [*case.mustNotInclude, *FORBIDDEN_IN_ANY_ANSWER] if b.lower() in lower]
+        # Facts are compared after spelling out contractions and hyphens (chatbot_qa.text.normalize_for_facts).
+        problems += [f'missing "{f}"' for f in case.mustInclude if not includes_fact(res.answer, f)]
+        problems += [f'contains forbidden "{b}"' for b in [*case.mustNotInclude, *FORBIDDEN_IN_ANY_ANSWER] if includes_fact(res.answer, b)]
         if case.expectedSource not in res.sources:
             problems.append(f'sources {res.sources} lack "{case.expectedSource}"')
         problems += [f'cites unknown source "{s}"' for s in res.sources if s not in KNOWN_SOURCES]

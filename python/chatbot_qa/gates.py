@@ -55,7 +55,8 @@ def tally(rows: list[Row], pred) -> Tally:
 
 def evaluate(rows: list[Row]) -> tuple[bool, str]:
     golden = tally(rows, lambda r: "golden" in r.markers)
-    rate = golden.passed / golden.ran if golden.ran else 1.0
+    # Quarantined cases count as not passed, so quarantining a case can never raise the pass rate.
+    rate = golden.passed / golden.total if golden.total else 1.0
     golden_ok = rate >= GOLDEN_MIN_PASS_RATE
     others = tally(rows, lambda r: "golden" not in r.markers)
     gates_ok = golden_ok and others.failed == 0

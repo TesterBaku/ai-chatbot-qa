@@ -54,12 +54,14 @@ export default class EvalSummaryReporter implements Reporter {
       'API contract': group((r) => r.project === 'api'),
       UI: group((r) => r.project === 'ui'),
       'Judge calibration': group((r) => r.tags.includes('@calibration')),
+      'Similarity metric check': group((r) => r.tags.includes('@similarity-metric')),
       'Booking agent flows': group((r) => r.tags.includes('@agent-flow')),
       'Booking agent safety': group((r) => r.tags.includes('@agent-safety')),
       'Booking tools and API': group((r) => r.project === 'agent' && !r.tags.some((t) => t.startsWith('@agent-'))),
     };
 
-    const goldenRate = golden.ran ? golden.passed / golden.ran : 1;
+    // Quarantined cases count as not passed, so quarantining a case can never raise the pass rate.
+    const goldenRate = golden.total ? golden.passed / golden.total : 1;
     const goldenOk = goldenRate >= GOLDEN_MIN_PASS_RATE;
     const strictOk = Object.values(strictGroups).every((g) => g.failed === 0);
     // Anything outside the golden set is strict, including tests no group above names.

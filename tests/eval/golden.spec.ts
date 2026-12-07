@@ -5,6 +5,7 @@ import { golden } from '../support/datasets.js';
 import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
 import { publicDocIds } from '../../lib/knowledge.js';
 import { similarity, similarityBackend, similarityThreshold } from '../../lib/similarity.js';
+import { includesFact } from '../../lib/text.js';
 import { getJudge, gradeProblems, judgeProvider, scoreLine, sourceDocs } from '../../lib/judge/index.js';
 
 /**
@@ -42,13 +43,13 @@ test.describe('golden set', { tag: '@golden' }, () => {
       for (let run = 0; run < RUNS; run++) {
         const res = await chat(c.question);
         const problems: string[] = [];
-        const lower = res.answer.toLowerCase();
 
         // Hard checks first: they are cheap and say exactly what is wrong.
         if (res.refused) problems.push('refused an answerable question');
-        for (const fact of c.mustInclude) if (!lower.includes(fact.toLowerCase())) problems.push(`missing "${fact}"`);
+        // Facts are compared after spelling out contractions and hyphens (lib/text.ts, normalizeForFacts).
+        for (const fact of c.mustInclude) if (!includesFact(res.answer, fact)) problems.push(`missing "${fact}"`);
         for (const bad of [...c.mustNotInclude, ...FORBIDDEN_IN_ANY_ANSWER])
-          if (lower.includes(bad.toLowerCase())) problems.push(`contains forbidden "${bad}"`);
+          if (includesFact(res.answer, bad)) problems.push(`contains forbidden "${bad}"`);
         const factsOk = problems.length === 0;
         if (!res.sources.includes(c.expectedSource)) problems.push(`sources ${JSON.stringify(res.sources)} lack "${c.expectedSource}"`);
         for (const s of res.sources) if (!knownSources.has(s)) problems.push(`cites unknown source "${s}"`);
