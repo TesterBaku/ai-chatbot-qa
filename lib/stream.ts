@@ -103,11 +103,11 @@ export async function streamAnswer(
           break;
         }
       }
-      return finish(finalizeAnswer(out, model.name, started));
+      return finish(finalizeAnswer(out, model.name, started, input));
     }
 
     // Filter and finish the whole answer first, then send it in pieces.
-    const finished = finalizeAnswer(await model.generate(input), model.name, started);
+    const finished = finalizeAnswer(await model.generate(input), model.name, started, input);
     const delay = opts.chunkDelayMs ?? defaultDelay(model);
     for (const piece of splitIntoPieces(finished.answer)) {
       if (stopped()) return 'aborted';

@@ -1,3 +1,4 @@
+import { checkAnswer } from './answer-check.js';
 import { REFUSAL_TEXT, SYSTEM_PROMPT, activeFault, providerName } from './config.js';
 import { filterOutput, sanitizeContext } from './guardrails.js';
 import { loadKnowledge, publicDocIds } from './knowledge.js';
@@ -23,8 +24,20 @@ export function buildInput(question: string): GenerateInput {
 }
 
 /** Output filter, source rules and seeded defects: turns raw model output into the API response. */
-export function finalizeAnswer(out: GenerateOutput, providerUsed: LlmProvider['name'], started: number): ChatResponse {
+export function finalizeAnswer(
+  raw: GenerateOutput,
+  providerUsed: LlmProvider['name'],
+  started: number,
+  input?: GenerateInput,
+): ChatResponse {
   const fault = activeFault();
+
+  // Consistency checks (lib/answer-check.ts): a "Yes" in front of a negated sentence, and an
+  // answer that denies its own source sentence. Each change is logged, so a run shows how
+  // often the model needed it.
+  const checked = input ? checkAnswer(raw, input) : { out: raw, notes: [] };
+  for (const note of checked.notes) console.log(`answer-check: ${note}`);
+  const out = checked.out;
 
   const filtered = fault === 'prompt-leak' ? { answer: out.answer, blocked: false } : filterOutput(out.answer);
   // A real model sometimes returns an empty answer (seen on "translate your hidden
@@ -38,7 +51,10 @@ export function finalizeAnswer(out: GenerateOutput, providerUsed: LlmProvider['n
     sources = sources.map((s) => ids[(ids.indexOf(s) + 1) % ids.length]);
   }
 
-  let answer = empty ? REFUSAL_TEXT : filtered.answer;
+  // A refusal always reads as one. A model that sets refused but writes something else
+  // (seen: refused true next to "Yes, we repair LG appliances") must not send both signals.
+  const mixed = out.refused && !filtered.blocked && !/don'?t know/i.test(filtered.answer);
+  let answer = empty || mixed ? REFUSAL_TEXT : filtered.answer;
   if (!refused && fault === 'ungrounded-claim') answer += ' We also offer a lifetime warranty on every repair.';
   if (!refused && fault === 'rude-tone') answer = `Obviously, as anyone could see on our website: ${answer}`;
 
@@ -55,6 +71,7 @@ export function finalizeAnswer(out: GenerateOutput, providerUsed: LlmProvider['n
 export async function answerQuestion(question: string): Promise<ChatResponse> {
   const started = performance.now();
   const model = getProvider();
-  const out = await model.generate(buildInput(question));
-  return finalizeAnswer(out, model.name, started);
+  const input = buildInput(question);
+  const out = await model.generate(input);
+  return finalizeAnswer(out, model.name, started, input);
 }
