@@ -3,6 +3,7 @@ name = "chatbot-qa"
 version = "0.1.0"
 description = "The ai-chatbot-qa eval checks in Python with pytest: API contract, golden set, guardrails and a rule-based judge."
 requires-python = ">=3.11"
+license = "MIT"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

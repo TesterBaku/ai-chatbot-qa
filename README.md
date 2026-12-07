@@ -183,3 +183,7 @@ docs/                streaming, judge, booking agent and pytest details
 - Review the 10 proposed held-out judge labels, so that set gates too, and grow both calibration sets toward 30.
 - Try a larger chatbot model against the same golden and held-out sets, and keep the judge a different family from it.
 - Add a few more agent flows written after the model change, as a held-out set for the agent.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

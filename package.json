@@ -2,6 +2,7 @@
   "name": "ai-chatbot-qa",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Playwright + TypeScript test harness for a small RAG chatbot: UI, API contract, golden-set, guardrail and LLM-as-judge checks.",
   "repository": {
     "type": "git",
