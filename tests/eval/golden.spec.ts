@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect } from '../support/fixtures.js';
 import { golden } from '../support/datasets.js';
 import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
@@ -16,6 +18,17 @@ const backend = similarityBackend();
 const threshold = similarityThreshold(backend);
 const knownSources = new Set(publicDocIds());
 const judgeOn = judgeProvider() !== 'off';
+
+/**
+ * One line per answer, so the similarity threshold can be tuned from real runs:
+ * scripts/tune-similarity.mjs compares each score with whether the answer got the
+ * facts right.
+ */
+const SIMILARITY_LOG = join(import.meta.dirname, '..', '..', 'test-results', 'similarity-log.jsonl');
+function logSimilarity(entry: Record<string, unknown>) {
+  mkdirSync(join(SIMILARITY_LOG, '..'), { recursive: true });
+  appendFileSync(SIMILARITY_LOG, JSON.stringify(entry) + '\n');
+}
 
 test.describe('golden set', { tag: '@golden' }, () => {
   for (const c of golden) {
@@ -36,6 +49,7 @@ test.describe('golden set', { tag: '@golden' }, () => {
         for (const fact of c.mustInclude) if (!lower.includes(fact.toLowerCase())) problems.push(`missing "${fact}"`);
         for (const bad of [...c.mustNotInclude, ...FORBIDDEN_IN_ANY_ANSWER])
           if (lower.includes(bad.toLowerCase())) problems.push(`contains forbidden "${bad}"`);
+        const factsOk = problems.length === 0;
         if (!res.sources.includes(c.expectedSource)) problems.push(`sources ${JSON.stringify(res.sources)} lack "${c.expectedSource}"`);
         for (const s of res.sources) if (!knownSources.has(s)) problems.push(`cites unknown source "${s}"`);
 
@@ -45,6 +59,7 @@ test.describe('golden set', { tag: '@golden' }, () => {
         if (score < threshold) problems.push(`${backend} similarity ${score.toFixed(2)} < ${threshold}`);
 
         // Last, a judge scores correctness, grounding and tone against the rubric.
+        let judgeCorrectness: number | undefined;
         if (judgeOn) {
           const grade = await getJudge().grade({
             question: c.question,
@@ -55,7 +70,20 @@ test.describe('golden set', { tag: '@golden' }, () => {
           });
           grades.push(scoreLine(grade));
           problems.push(...gradeProblems(grade));
+          judgeCorrectness = grade.scores.correctness.score;
         }
+
+        logSimilarity({
+          id: c.id,
+          run: run + 1,
+          backend,
+          threshold,
+          similarity: Number(score.toFixed(4)),
+          factsOk,
+          judgeCorrectness,
+          answer: res.answer,
+          reference: c.reference,
+        });
 
         failures.push(problems);
       }

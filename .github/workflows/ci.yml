@@ -28,6 +28,9 @@ jobs:
       - run: npm run typecheck
       - name: UI, API, eval and judge suites (mock model, rule-based judge)
         run: npx playwright test
+      - name: Similarity threshold report
+        if: always()
+        run: node scripts/tune-similarity.mjs
       - name: Seeded-defect check (every planted bug must fail a test)
         run: npm run test:mutants
       - uses: actions/upload-artifact@v4
@@ -109,6 +112,9 @@ jobs:
           ollama pull "$JUDGE_MODEL"
       - name: API, eval and judge-calibration suites (real models, 3 runs per case)
         run: npx playwright test --project=api --project=eval --project=judge
+      - name: Similarity threshold report (how well the score separates right and wrong answers)
+        if: always()
+        run: node scripts/tune-similarity.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

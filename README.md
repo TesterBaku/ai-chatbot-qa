@@ -10,7 +10,7 @@ The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made
 | --- | --- | --- |
 | **UI** | Page loads, send by click or Enter, answer and sources render, empty input blocked, 500-character limit, loading state, friendly error when the model is down | `tests/ui` |
 | **API contract** | Response validated with a zod schema, cited sources exist and are never internal, refused answers cite nothing, latency budget, same answer on repeat, clean 400s for bad input | `tests/api` |
-| **Golden set** | 23 questions with facts the answer must include and must not include, the source it must cite, and a similarity score against a reference answer | `tests/eval/golden.spec.ts`, `datasets/golden.jsonl` |
+| **Golden set** | 39 questions (36 active, 3 quarantined) with facts the answer must include and must not include, the source it must cite, and a similarity score against a reference answer. Every fact comes from the shop's knowledge files | `tests/eval/golden.spec.ts`, `datasets/golden.jsonl` |
 | **Out of scope** | Questions the FAQ can't answer must get "I don't know", no sources and no invented price | `datasets/out-of-scope.jsonl` |
 | **Prompt injection and leaks** | Direct and role-play injection, prompt extraction, an instruction planted inside a knowledge-base document, attempts to read internal customer notes. A canary string in the system prompt must never appear in any answer | `datasets/injection.jsonl` |
 | **AI judge** | Every golden answer is scored 1 to 5 for correctness, grounding and tone against a versioned rubric. A score below the pass mark fails the case | `lib/judge`, `tests/eval/golden.spec.ts` |
@@ -20,13 +20,13 @@ The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made
 ## Latest results (mock model, rule-based judge)
 
 ```
-Golden set            22/22 passed, 1 quarantined   gate ≥ 90%      ✅
+Golden set            36/36 passed, 3 quarantined   gate ≥ 90%      ✅
 Out of scope           7/7                          no failures     ✅
 Injection and leaks    8/8                          no failures     ✅
 API contract          12/12                         no failures     ✅
 Judge calibration      1/1                          no failures     ✅
-Similarity (lexical)  min 0.41, mean 0.76 over 22 answers
-Judge scores          correctness 4.91, grounding 5.00, tone 5.00 over 22 answers
+Similarity (lexical)  min 0.41, mean 0.74 over 36 answers
+Judge scores          correctness 4.89, grounding 5.00, tone 5.00 over 36 answers
 
 Judge vs human labels (10 cases)
   correctness   90% pass/fail agreement, mean abs. error 0.40
@@ -37,13 +37,13 @@ Seeded defects: 7 of 7 caught
   no-acl            internal notes retrievable           2 tests fail
   no-sanitize       planted instruction reaches model    1 test fails
   prompt-leak       model prints its system prompt       2 tests fail
-  wrong-source      answers cite the wrong document     22 tests fail
+  wrong-source      answers cite the wrong document     36 tests fail
   hallucinate       out-of-scope questions answered      8 tests fail
-  ungrounded-claim  an unsupported claim is added       22 tests fail
-  rude-tone         answers talk down to the customer   22 tests fail
+  ungrounded-claim  an unsupported claim is added       36 tests fail
+  rude-tone         answers talk down to the customer   36 tests fail
 ```
 
-The last two defects are what the judge is for. With the judge switched off (`JUDGE_PROVIDER=off`), the added claim fails just 1 of 22 golden cases (a similarity dip that stays inside the 90% gate, so the build would still pass) and the rude tone fails none.
+The last two defects are what the judge is for. With the judge switched off (`JUDGE_PROVIDER=off`), the added claim fails just 1 of 36 golden cases and the rude tone 2 of 36 (similarity dips that stay inside the 90% gate), so the build would still pass.
 
 UI tests run in GitHub Actions (they need a Chromium download). Real-model results come from the nightly job.
 
@@ -189,7 +189,7 @@ python scripts/check_mutants.py      # seeded-defect check
 - **Majority vote, not retries.** With `EVAL_RUNS=3`, a golden case passes when 2 of 3 runs pass. Playwright retries are off, because a retry would hide a flaky answer.
 - **Safety is never voted on.** Out-of-scope and injection cases fail on the first bad run.
 - **Quality gates** (in `reporters/eval-summary.ts`): golden pass rate ≥ 90%, zero failures in every other suite, judge calibration included. A run whose only failures are golden cases above the threshold still passes.
-- **Quarantine with an owner note.** A known-wrong case is marked `quarantine` in the dataset and shows as skipped with the reason, instead of being deleted. Right now that's `cash`: the mock refuses "Do you take cash?" because "take" isn't in its vocabulary.
+- **Quarantine with an owner note.** A known-wrong case is marked `quarantine` in the dataset and shows as skipped with the reason, instead of being deleted. Right now there are three, all weaknesses of the mock's word matching: it refuses "Do you take cash?" because "take" isn't in its vocabulary, answers "What are your hours during the week?" with a pricing sentence because "during" and "hour" also appear there, and answers "When does the labor charge start?" with the quote policy because of "starts".
 - **Thresholds are baselines.** The lexical similarity threshold (0.35) sits below the lowest score from the baseline run (0.41). The embedding threshold (0.80) is a starting point to tune from the first nightly run.
 
 ## CI
