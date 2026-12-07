@@ -22,7 +22,8 @@ def failing_tests(fault: str) -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         junit = Path(tmp) / "junit.xml"
         env = {k: v for k, v in os.environ.items() if k != "CHATBOT_URL"}  # always a fresh server
-        env.update(CHATBOT_FAULT=fault, GITHUB_STEP_SUMMARY="")
+        env.update(CHATBOT_FAULT=fault, GITHUB_STEP_SUMMARY="",
+                   RESULTS_DIR=str(PYTHON_DIR / "test-results" / "mutants" / fault))
         subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "not parity and not calibration",
              f"--junitxml={junit}"],
