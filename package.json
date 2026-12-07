@@ -14,7 +14,8 @@
     "test:judge": "playwright test --project=judge",
     "test:mutants": "node scripts/check-mutants.mjs",
     "typecheck": "tsc --noEmit",
-    "report": "playwright show-report"
+    "report": "playwright show-report",
+    "demo:gif": "node scripts/record-demo.mjs"
   },
   "dependencies": {
     "express": "^5.3.0",
