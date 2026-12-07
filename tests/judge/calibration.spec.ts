@@ -57,7 +57,19 @@ for (const set of SETS) {
     const stats = CRITERIA.map((criterion) => {
       const agree = graded.filter((g) => passes(criterion, g.labels[criterion]) === passes(criterion, g.grade.scores[criterion].score)).length;
       const mae = graded.reduce((sum, g) => sum + Math.abs(g.labels[criterion] - g.grade.scores[criterion].score), 0) / graded.length;
-      return { criterion, agreement: agree / graded.length, mae };
+      // Agreement alone flatters a lenient judge: most labels are passes, so a judge that
+      // passes everything already agrees most of the time. These two say what it does on
+      // each kind: how many of the answers a person failed it also fails, and how many
+      // of the answers a person passed it also passes.
+      const humanFails = graded.filter((g) => !passes(criterion, g.labels[criterion]));
+      const humanPasses = graded.filter((g) => passes(criterion, g.labels[criterion]));
+      const caught = humanFails.filter((g) => !passes(criterion, g.grade.scores[criterion].score)).length;
+      const cleared = humanPasses.filter((g) => passes(criterion, g.grade.scores[criterion].score)).length;
+      return {
+        criterion, agreement: agree / graded.length, mae,
+        caught: `${caught}/${humanFails.length}`, cleared: `${cleared}/${humanPasses.length}`,
+        passEverything: humanPasses.length / graded.length,
+      };
     });
 
     const md = [
@@ -67,11 +79,11 @@ for (const set of SETS) {
         ? '_Labels reviewed by the owner. This set gates the build._'
         : '_Labels are proposed and not yet reviewed by the owner, so this set is reported but does not gate the build._',
       '',
-      '| Criterion | Pass/fail agreement | Mean abs. error | Bar |',
-      '| --- | --- | --- | --- |',
+      '| Criterion | Pass/fail agreement | Mean abs. error | Bar | Bad answers caught | Good answers passed | A judge that passes everything would agree |',
+      '| --- | --- | --- | --- | --- | --- | --- |',
       ...stats.map(
         (s) =>
-          `| ${s.criterion} | ${(s.agreement * 100).toFixed(0)}% | ${s.mae.toFixed(2)} | ≥ ${(MIN_AGREEMENT * 100).toFixed(0)}%, ≤ ${MAX_MAE} ${s.agreement >= MIN_AGREEMENT && s.mae <= MAX_MAE ? '✅' : '❌'} |`,
+          `| ${s.criterion} | ${(s.agreement * 100).toFixed(0)}% | ${s.mae.toFixed(2)} | ≥ ${(MIN_AGREEMENT * 100).toFixed(0)}%, ≤ ${MAX_MAE} ${s.agreement >= MIN_AGREEMENT && s.mae <= MAX_MAE ? '✅' : '❌'} | ${s.caught} | ${s.cleared} | ${(s.passEverything * 100).toFixed(0)}% |`,
       ),
       '',
       '| Case | Human (c/g/t) | Judge (c/g/t) | Judge reasons where it disagrees |',

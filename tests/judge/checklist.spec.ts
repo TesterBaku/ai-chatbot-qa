@@ -1,0 +1,76 @@
+import { test, expect } from '@playwright/test';
+import { correctnessGrade, groundingGrade } from '../../lib/judge/checklist.js';
+import { correctnessFindings, groundingFindings } from '../../lib/judge/checks.js';
+import { passes, sourceDocs } from '../../lib/judge/index.js';
+import type { GradeInput } from '../../lib/judge/types.js';
+import { calibration, calibrationHoldout, golden, goldenHoldout } from '../support/datasets.js';
+
+/**
+ * The checklist judge's code: the checks that need no model, and the step that turns the
+ * model's findings into rubric scores. No model runs here; where a test needs the model's
+ * findings it supplies them, including the wrong ones a real judge has produced.
+ */
+const NOTHING = { contradicted: [], not_in_document: [] };
+const CLEAN = { contradicts: false, missing: [], extra: [] };
+const input = (id: string): GradeInput => {
+  const c = [...calibration, ...calibrationHoldout].find((x) => x.id === id)!;
+  return { question: c.question, answer: c.answer, reference: c.reference, sources: sourceDocs(c.sources), refused: c.refused };
+};
+
+test.describe('checklist judge: checks in code', { tag: '@judge-checks' }, () => {
+  test('no golden reference answer raises a finding against its own page', () => {
+    for (const c of [...golden, ...goldenHoldout]) {
+      const g: GradeInput = { question: c.question, answer: c.reference, reference: c.reference, sources: sourceDocs([c.expectedSource]), refused: false };
+      expect([...groundingFindings(g), ...correctnessFindings(g)], c.id).toEqual([]);
+    }
+  });
+
+  test('a wrong price, an invented brand and a wrong page are caught without a model', () => {
+    for (const id of ['wrong-fee', 'wrong-source', 'wrong-travel-fee', 'invented-brand', 'wrong-source-labor']) {
+      expect(passes('grounding', groundingGrade(input(id), NOTHING).score), id).toBe(false);
+    }
+    for (const id of ['wrong-fee', 'flipped-negation', 'wrong-travel-fee', 'flipped-holidays', 'invented-brand']) {
+      expect(passes('correctness', correctnessGrade(input(id), CLEAN).score), id).toBe(false);
+    }
+  });
+
+  test('an answer that cites nothing scores grounding 1; a refusal scores 5', () => {
+    expect(groundingGrade({ ...input('good-hours'), sources: [] }, NOTHING).score).toBe(1);
+    expect(groundingGrade(input('refused-answerable'), NOTHING).score).toBe(5);
+    expect(correctnessGrade(input('refused-answerable'), CLEAN).score).toBe(1);
+    expect(correctnessGrade(input('right-refusal'), CLEAN).score).toBe(5);
+  });
+
+  test('a paraphrase, a greeting and rude wording raise nothing in code', () => {
+    for (const id of ['good-hours', 'courtesy-emergency', 'rude-booking', 'salesy-towns', 'curt-payment', 'long-warranty']) {
+      expect(groundingGrade(input(id), NOTHING).score, id).toBe(5);
+    }
+  });
+});
+
+test.describe('checklist judge: findings to scores', { tag: '@judge-checks' }, () => {
+  test('a finding that does not quote the answer is dropped', () => {
+    // What the v3 judge wrote about answers that did cite a page.
+    const made_up = { contradicted: [], not_in_document: ['The answer does not cite any source'] };
+    expect(groundingGrade(input('courtesy-emergency'), made_up).score).toBe(5);
+  });
+
+  test('an invented claim the model quotes fails grounding and correctness', () => {
+    const quote = 'we also offer a lifetime warranty on all labor';
+    expect(groundingGrade(input('invented-extra'), { contradicted: [], not_in_document: [quote] }).score).toBe(2);
+    expect(correctnessGrade(input('invented-extra'), { ...CLEAN, extra: [quote] }).score).toBe(2);
+  });
+
+  test('a contradiction scores 1, ahead of anything else found', () => {
+    expect(groundingGrade(input('flipped-negation'), { contradicted: ['we accept personal checks'], not_in_document: [] }).score).toBe(1);
+    expect(correctnessGrade(input('partial-warranty'), { contradicts: true, missing: ['a 1-year warranty on parts we install'], extra: [] }).score).toBe(1);
+  });
+
+  test('a missing fact scores 3, but only if the reference has it and the answer lacks it', () => {
+    expect(correctnessGrade(input('partial-warranty'), { ...CLEAN, missing: ['a 1-year warranty on parts we install'] }).score).toBe(3);
+    // Only on the page, not in the reference (what v3 held against rude-booking).
+    expect(correctnessGrade(input('rude-booking'), { ...CLEAN, missing: ['Each booking gets a two-hour arrival window'] }).score).toBe(5);
+    // In the reference and in the answer.
+    expect(correctnessGrade(input('good-hours'), { ...CLEAN, missing: ['9 AM to 2 PM'] }).score).toBe(5);
+  });
+});

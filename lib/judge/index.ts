@@ -1,5 +1,6 @@
 import { sanitizeContext } from '../guardrails.js';
 import { loadKnowledge } from '../knowledge.js';
+import { ChecklistJudge } from './checklist.js';
 import { HeuristicJudge } from './heuristic.js';
 import { OllamaJudge } from './ollama.js';
 import { CRITERIA, passes, type Criterion } from './rubric.js';
@@ -15,8 +16,18 @@ export function judgeProvider(): JudgeProvider {
 
 let judge: Judge | undefined;
 
+/**
+ * JUDGE_PROMPT picks the real-model judge: "checklist" (prompt v5: code checks plus three
+ * narrow calls, lib/judge/checklist.ts) or "scores" (prompt v3: one call, three 1-to-5
+ * scores, lib/judge/ollama.ts). Both stay in the repo so a nightly run can compare them
+ * on the same calibration answers.
+ */
+export function judgePrompt(): 'checklist' | 'scores' {
+  return process.env.JUDGE_PROMPT === 'scores' ? 'scores' : 'checklist';
+}
+
 export function getJudge(): Judge {
-  judge ??= judgeProvider() === 'ollama' ? new OllamaJudge() : new HeuristicJudge();
+  judge ??= judgeProvider() !== 'ollama' ? new HeuristicJudge() : judgePrompt() === 'scores' ? new OllamaJudge() : new ChecklistJudge();
   return judge;
 }
 
