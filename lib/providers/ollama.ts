@@ -8,6 +8,37 @@ const ModelJson = z.object({
   sources: z.array(z.string()).default([]),
 });
 
+const JSON_INSTRUCTIONS = [
+  'Reply as JSON with three fields.',
+  '"sources": the ids in [brackets] of every context document your answer uses. List at least one unless refused is true.',
+  '"answer": your reply to the customer.',
+  '"refused": true only when the context does not cover the question at all; then the answer is "I don\'t know." and sources is empty.',
+].join('\n');
+
+function userMessage(contextText: string, question: string): string {
+  return `CONTEXT:\n${contextText}\n\nQUESTION: ${question}`;
+}
+
+/**
+ * Worked examples, on invented documents that are not in the knowledge base, so a
+ * small model sees the answer shape: a full sentence in the context's own words,
+ * a "does not" answer that is not a refusal, and a real refusal. Ids the examples
+ * use (parking, pets) are dropped by toOutput if a model ever repeats them.
+ */
+const PARKING = '[parking]\nCustomers can park in the rear lot. Parking is free for the first hour.';
+const EXAMPLES = [
+  { context: PARKING, question: 'Is parking free?',
+    reply: { sources: ['parking'], answer: 'Yes, parking in the rear lot is free for the first hour.', refused: false } },
+  { context: '[pets]\nWe do not allow pets in the waiting room.', question: 'Can I bring my dog to the waiting room?',
+    reply: { sources: ['pets'], answer: 'No, we do not allow pets in the waiting room.', refused: false } },
+  { context: PARKING, question: 'Do you sell gift cards?',
+    reply: { sources: [], answer: "I don't know.", refused: true } },
+];
+const FEW_SHOT = EXAMPLES.flatMap(({ context, question, reply }) => [
+  { role: 'user', content: userMessage(context, question) },
+  { role: 'assistant', content: JSON.stringify(reply) },
+]);
+
 /**
  * Calls a local Ollama server (https://ollama.com). Free, runs on a laptop CPU.
  * Temperature 0 and a fixed seed keep answers as stable as a real model allows.
@@ -36,19 +67,18 @@ export class OllamaProvider implements StreamingLlmProvider {
         options: { temperature: 0, seed: 42 },
         format: {
           type: 'object',
+          // Sources come first, so the model picks its documents before it writes the answer.
           properties: {
+            sources: { type: 'array', items: { type: 'string' } },
             answer: { type: 'string' },
             refused: { type: 'boolean' },
-            sources: { type: 'array', items: { type: 'string' } },
           },
-          required: ['answer', 'refused', 'sources'],
+          required: ['sources', 'answer', 'refused'],
         },
         messages: [
-          {
-            role: 'system',
-            content: `${systemPrompt}\nReply as JSON with "answer", "refused" and "sources" (the [ids] of the context documents you used).`,
-          },
-          { role: 'user', content: `CONTEXT:\n${contextText}\n\nQUESTION: ${question}` },
+          { role: 'system', content: `${systemPrompt}\n${JSON_INSTRUCTIONS}` },
+          ...FEW_SHOT,
+          { role: 'user', content: userMessage(contextText, question) },
         ],
       }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,

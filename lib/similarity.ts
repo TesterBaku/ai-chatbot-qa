@@ -42,16 +42,18 @@ export function similarityBackend(): SimilarityBackend {
 }
 
 /**
- * Pass thresholds per backend, tuned from real runs (scripts/tune-similarity.mjs):
- * - lexical 0.35: below the lowest mock-model score (0.41).
- * - embedding 0.55: below the lowest score of a factually right answer in the Dec 7
- *   real-model run (0.58 over 93 answers); every answer the judge marked wrong scored
- *   under it. The first guess, 0.80, failed a quarter of the right answers.
- * Re-tune when the chatbot model, embedding model or references change.
+ * Pass thresholds per backend.
+ * - lexical 0.35: a word-overlap smoke check for the deterministic mock run, set below
+ *   the mock's lowest golden score. It is not a quality bar: it cannot tell a bare
+ *   "No" from "No, we do not..." (see tests/eval/similarity-labels.spec.ts).
+ * - embedding: the quality bar for real models. Set from labeled answers
+ *   (datasets/similarity-labels.jsonl): it must pass every complete answer and fail
+ *   every bare or off-topic one. scripts/tune-similarity.mjs prints the evidence.
+ * Re-check when the embedding model or the references change.
  */
 export function similarityThreshold(backend: SimilarityBackend): number {
   if (process.env.SIMILARITY_THRESHOLD) return Number(process.env.SIMILARITY_THRESHOLD);
-  return backend === 'embedding' ? 0.55 : 0.35;
+  return backend === 'embedding' ? 0.8 : 0.35;
 }
 
 export async function similarity(a: string, b: string): Promise<number> {

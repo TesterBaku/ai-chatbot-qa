@@ -1,16 +1,61 @@
-// Tunes the golden-set similarity threshold from a real run.
-// Reads test-results/similarity-log.jsonl (written by tests/eval/golden.spec.ts)
-// and asks: which threshold best separates answers that got the facts right
-// from answers that did not? "Got the facts right" means the hard checks
-// passed: not refused, every required fact present, nothing forbidden.
+// Evidence for the golden-set similarity threshold, from two sources:
+//  1. Labeled answers (test-results/similarity-labels.jsonl, written by
+//     tests/eval/similarity-labels.spec.ts): fixed complete, bare, off-topic and
+//     wrong-fact answers. Shows which thresholds pass every complete answer and fail
+//     every bare and off-topic one. This is the evidence the threshold is set from.
+//  2. The chatbot's own answers (test-results/similarity-log.jsonl, written by
+//     tests/eval/golden.spec.ts): how well the threshold separates answers that got
+//     the facts right (not refused, every required fact, nothing forbidden) from the rest.
 // Prints a report (and writes test-results/similarity-tuning.md); never fails the build.
-// Usage: node scripts/tune-similarity.mjs [path/to/similarity-log.jsonl]
+// Usage: node scripts/tune-similarity.mjs [similarity-log.jsonl] [similarity-labels.jsonl]
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const file = process.argv[2] ?? join('test-results', 'similarity-log.jsonl');
+const labelsFile = process.argv[3] ?? join('test-results', 'similarity-labels.jsonl');
+const pct = (n) => `${Math.round(n * 100)}%`;
+const fmt = (n) => n.toFixed(2);
+const readJsonl = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l)) : []);
+
+const report = [];
+
+// 1. Labeled answers.
+const labeled = readJsonl(labelsFile);
+if (labeled.length) {
+  const of = (kind) => labeled.filter((r) => r.kind === kind).map((r) => r.score);
+  const complete = of('complete');
+  const mustFail = [...of('bare'), ...of('offTopic')];
+  const range = (xs) => (xs.length ? `${fmt(Math.min(...xs))} to ${fmt(Math.max(...xs))}` : 'none');
+  const lowestComplete = Math.min(...complete);
+  const highestFail = Math.max(...mustFail);
+  report.push(
+    `## Similarity threshold evidence: labeled answers (${labeled[0].backend})`,
+    '',
+    `${complete.length} questions, four fixed answers each (datasets/similarity-labels.jsonl).`,
+    '',
+    '| Answer kind | Should | Scores |',
+    '| --- | --- | --- |',
+    `| complete (right, other words, full sentence) | pass | ${range(complete)} |`,
+    `| bare ("Yes", "$40", "90 days") | fail | ${range(of('bare'))} |`,
+    `| off-topic (true, about something else) | fail | ${range(of('offTopic'))} |`,
+    `| wrong fact (one number or negation changed) | caught by fact checks | ${range(of('wrongFact'))} |`,
+    '',
+    highestFail < lowestComplete
+      ? `Every threshold above ${fmt(highestFail)} and at or below ${fmt(lowestComplete)} separates them; the midpoint is ${fmt((highestFail + lowestComplete) / 2)}.`
+      : `No threshold separates them: a bare or off-topic answer (${fmt(highestFail)}) scores at or above a complete one (${fmt(lowestComplete)}).`,
+    '',
+    '| Threshold | Complete answers that pass | Bare and off-topic answers that fail |',
+    '| --- | --- | --- |',
+  );
+  for (let step = 10; step <= 19; step++) {
+    const t = step / 20;
+    report.push(`| ${fmt(t)} | ${pct(complete.filter((s) => s >= t).length / complete.length)} | ${pct(mustFail.filter((s) => s < t).length / mustFail.length)} |`);
+  }
+  report.push('');
+}
+
 if (!existsSync(file)) {
-  console.log(`No ${file}; run the golden set first.`);
+  console.log(report.join('\n') || `No ${file}; run the golden set first.`);
   process.exit(0);
 }
 
@@ -21,7 +66,7 @@ const rows = readFileSync(file, 'utf8')
   .sort((a, b) => a.similarity - b.similarity);
 
 if (!rows.length) {
-  console.log('The similarity log is empty.');
+  console.log([...report, 'The similarity log is empty.'].join('\n'));
   process.exit(0);
 }
 
@@ -41,11 +86,9 @@ const candidates = [...new Set([...good, ...bad, current].map((s) => Math.round(
 // Best balanced accuracy; on a tie, the lower threshold (fewer good answers failed).
 const best = candidates.map(score).sort((a, b) => b.balanced - a.balanced || a.t - b.t)[0];
 const now = score(current);
-const pct = (n) => `${Math.round(n * 100)}%`;
-const fmt = (n) => n.toFixed(2);
-
 const lines = [
-  `## Similarity threshold tuning (${backend})`,
+  ...report,
+  `## Similarity threshold check: the chatbot's own answers (${backend})`,
   '',
   `${rows.length} answers: ${good.length} got the facts right, ${bad.length} did not.`,
   good.length ? `Right answers score ${fmt(Math.min(...good))} to ${fmt(Math.max(...good))}.` : 'No right answers.',
