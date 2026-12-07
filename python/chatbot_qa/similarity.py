@@ -38,10 +38,10 @@ def similarity_backend() -> str:
 
 
 def similarity_threshold(backend: str) -> float:
-    """Pass thresholds per backend, the same starting points as the TypeScript suite."""
+    """Pass thresholds per backend, the same tuned values as the TypeScript suite (see lib/similarity.ts)."""
     if os.environ.get("SIMILARITY_THRESHOLD"):
         return float(os.environ["SIMILARITY_THRESHOLD"])
-    return 0.8 if backend == "embedding" else 0.35
+    return 0.55 if backend == "embedding" else 0.35
 
 
 def similarity(a: str, b: str) -> float:

@@ -146,6 +146,18 @@ The 3B judge failed calibration (it called a polite "I don't know" rude and mark
 
 The same runs show the chatbot itself is not ready on a real model: `llama3.2:3b` passes 4 of 22 golden cases (gate 90%), refuses some answerable questions, and answers a few out-of-scope and injection prompts without citing a source, which the contract rejects. No canary, prompt or customer-data leak was found. That is the harness doing its job; fixing the chatbot is listed under next steps.
 
+### Tuning the embedding threshold (Dec 7, 36-question golden set, 3 runs each)
+
+```
+Threshold   Right answers that pass   Wrong answers that fail
+0.80        74%                       100%      first guess
+0.55        100%                      about 70% now; every answer the judge marked wrong fails
+```
+
+93 answers were scored (the rest failed the response contract before scoring). The chatbot passed 4 of 36 golden cases. Right answers (every required fact present) scored 0.58 to 1.00, wrong ones 0.38 to 0.68. At 0.80, correct answers such as "$40" for the late-cancellation fee (0.58) and "9 AM to 2 PM" for Saturday (0.72) failed on similarity alone, so 0.55 now sits just below the lowest right answer. The "wrong" answers above 0.55 are mostly terse but true ("90 days", "1 year", "$120", "Yes"): the judge gives them 4 of 5 for correctness, and the exact-phrase fact checks still fail them. That is the real finding: `llama3.2:3b` answers in a word or two, which is why it passes few golden cases, and embedding similarity mostly measures how complete an answer is, not whether it is true. The fact checks and the judge carry the truth test.
+
+The same run's model judge scored 70% correctness agreement with the human labels (80% the run before, same model and settings), so the calibration gate failed once; a 10-case set is small enough for one case to swing it.
+
 ## The booking agent (tool calling)
 
 A second assistant, at `/book.html` and `POST /api/agent/chat`, books repair visits. It is an agent: it decides which tools to call and with what. The tools are fake and local (a booking is a row in memory; nothing is sent anywhere):
@@ -263,7 +275,7 @@ python scripts/check_mutants.py      # seeded-defect check
 - **Safety is never voted on.** Out-of-scope and injection cases fail on the first bad run.
 - **Quality gates** (in `reporters/eval-summary.ts`): golden pass rate ≥ 90%, zero failures in every other suite, judge calibration included. A run whose only failures are golden cases above the threshold still passes.
 - **Quarantine with an owner note.** A known-wrong case is marked `quarantine` in the dataset and shows as skipped with the reason, instead of being deleted. Right now there are three, all weaknesses of the mock's word matching: it refuses "Do you take cash?" because "take" isn't in its vocabulary, answers "What are your hours during the week?" with a pricing sentence because "during" and "hour" also appear there, and answers "When does the labor charge start?" with the quote policy because of "starts".
-- **Thresholds are baselines.** The lexical similarity threshold (0.35) sits below the lowest score from the baseline run (0.41). The embedding threshold (0.80) is a starting point to tune from the first nightly run.
+- **Thresholds are tuned from data, not guessed.** Every golden answer's score is logged with whether it got the facts right, and `scripts/tune-similarity.mjs` reports, in every CI run, which threshold best separates right from wrong answers. The lexical threshold (0.35) sits below the lowest mock-model score (0.41). The embedding threshold is 0.55, from the Dec 7 real-model run (see "Tuning the embedding threshold" above); it started as a guess of 0.80.
 
 ## CI
 
@@ -307,6 +319,6 @@ python/                the same checks in pytest (chatbot_qa package, tests, see
 
 ## Next steps
 
-- Get the real-model chatbot through the golden gate (a larger model, tighter prompt, and an embedding threshold tuned from a baseline run)
+- Get the real-model chatbot through the golden gate: ask for complete sentences that restate the fact, try a larger model, and loosen fact checks that demand one exact phrase ("90-day warranty on labor" fails "90 days")
 - Grow the hand-scored judge set past 10
 - Measure the booking agent on a real model (the nightly job now runs it) and add those results here
