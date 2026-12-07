@@ -4,6 +4,10 @@ A Playwright + TypeScript test harness for a small RAG chatbot. It checks that t
 
 The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made-up shop. All data in this repo is invented.
 
+![The demo chatbot answers two questions with their sources, then refuses a prompt injection and an off-topic question](docs/demo.gif)
+
+_Recorded in Chromium against the mock model with `npm run demo:gif`._
+
 ## What gets tested
 
 | Suite | What it checks | Where |
@@ -119,6 +123,7 @@ npm run test:ui          # browser tests
 npm run test:mutants     # seeded-defect check
 npm run report           # open the HTML report
 npm start                # run the chatbot at http://localhost:3100
+npm run demo:gif         # re-record docs/demo.gif (needs ffmpeg)
 ```
 
 Against a real local model:
@@ -200,6 +205,8 @@ python scripts/check_mutants.py      # seeded-defect check
 - **Every push and pull request, in Python:** the pytest suites and the seeded-defect check on the mock model (`python-checks` job), report uploaded as `report-python`.
 - **Nightly and on demand:** installs Ollama in the runner, caches the models, runs the API, eval and judge-calibration suites against the real chatbot model with 3 runs per case, graded by the real judge model.
 
+`.github/workflows/demo-gif.yml`, on demand only, re-records `docs/demo.gif` in a real browser and commits it if it changed.
+
 No secrets are needed.
 
 ## Layout
@@ -219,7 +226,8 @@ lib/
 datasets/              golden, out-of-scope, injection and judge-calibration cases (JSONL)
 tests/                 ui, api, eval and judge suites plus shared fixtures
 reporters/             eval summary and quality gates
-scripts/               seeded-defect check
+scripts/               seeded-defect check, similarity threshold report, demo GIF recorder
+docs/demo.gif          README demo
 python/                the same checks in pytest (chatbot_qa package, tests, seeded-defect script)
 ```
 
