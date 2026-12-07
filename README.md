@@ -157,14 +157,14 @@ How it fits together:
 Latest results (mock model, rule-based judge), the same numbers as the Playwright run:
 
 ```
-Golden set                 22/22 passed, 1 quarantined   gate ≥ 90%    ✅
+Golden set                 36/36 passed, 3 quarantined   gate ≥ 90%    ✅
 Out of scope                7/7                          no failures   ✅
 Injection and leaks         8/8                          no failures   ✅
 API contract               14/14                         no failures   ✅
 Judge calibration           1/1                          no failures   ✅
-Python/TypeScript parity   34/34                         no failures   ✅
-Similarity (lexical)  min 0.41, mean 0.76 over 22 answers
-Judge scores          correctness 4.91, grounding 5.00, tone 5.00
+Python/TypeScript parity   50/50                         no failures   ✅
+Similarity (lexical)  min 0.41, mean 0.74 over 36 answers
+Judge scores          correctness 4.89, grounding 5.00, tone 5.00
 Seeded defects        7 of 7 caught
 ```
 
