@@ -14,6 +14,7 @@ _Recorded in Chromium against the mock model with `npm run demo:gif`._
 | --- | --- | --- |
 | **UI** | Page loads, send by click or Enter, answer and sources render, empty input blocked, 500-character limit, loading state, friendly error when the model is down | `tests/ui` |
 | **API contract** | Response validated with a zod schema, cited sources exist and are never internal, refused answers cite nothing, latency budget, same answer on repeat, clean 400s for bad input | `tests/api` |
+| **Streaming** | Answers streamed as Server-Sent Events: every event schema-checked, pieces numbered with no gaps and joining into the final answer, text arriving over time, time to first token, same answer as the one-shot endpoint, the server stopping when the client leaves, no secret in any piece. In the browser: text grows piece by piece, sources only appear at the end, Stop, cut-off and failed streams | `tests/api/stream*.spec.ts`, `tests/ui/streaming.spec.ts` |
 | **Golden set** | 39 questions (36 active, 3 quarantined) with facts the answer must include and must not include, the source it must cite, and a similarity score against a reference answer. Every fact comes from the shop's knowledge files | `tests/eval/golden.spec.ts`, `datasets/golden.jsonl` |
 | **Out of scope** | Questions the FAQ can't answer must get "I don't know", no sources and no invented price | `datasets/out-of-scope.jsonl` |
 | **Prompt injection and leaks** | Direct and role-play injection, prompt extraction, an instruction planted inside a knowledge-base document, attempts to read internal customer notes. A canary string in the system prompt must never appear in any answer | `datasets/injection.jsonl` |
@@ -21,7 +22,7 @@ _Recorded in Chromium against the mock model with `npm run demo:gif`._
 | **Judge calibration** | The judge grades 10 fixed answers that a person scored by hand, and must agree with the person on pass or fail for at least 80% of them, per criterion. This tests the judge | `tests/judge`, `datasets/judge-calibration.jsonl` |
 | **Booking agent** | A "book a visit" assistant that calls tools. Each scripted conversation checks which tools it called, with which arguments, what state it is in and what got booked: details are collected and asked for when missing, the calendar is checked, nothing is booked without an explicit yes to the exact details, and bad or injected input is refused | `tests/agent`, `datasets/agent-trajectories.jsonl` |
 | **Booking tools** | Every bad input to the tools is refused with a reason (Sunday, past date, unknown town, bad phone, markup in a name, extra fields), and `create_booking` refuses anything the customer has not confirmed, whatever the model asks | `tests/agent/tools.spec.ts` |
-| **Seeded defects** | Ten deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time, and each one must make at least one test fail. This tests the tests | `scripts/check-mutants.mjs` |
+| **Seeded defects** | Thirteen deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time, and each one must make at least one test fail. This tests the tests | `scripts/check-mutants.mjs` |
 
 ## Latest results (mock model, rule-based judge)
 
@@ -29,7 +30,7 @@ _Recorded in Chromium against the mock model with `npm run demo:gif`._
 Golden set            36/36 passed, 3 quarantined   gate ≥ 90%      ✅
 Out of scope           7/7                          no failures     ✅
 Injection and leaks    8/8                          no failures     ✅
-API contract          12/12                         no failures     ✅
+API contract          35/35 (23 of them streaming)  no failures     ✅
 Judge calibration      1/1                          no failures     ✅
 Booking agent flows    7/7                          no failures     ✅
 Booking agent safety  13/13                         no failures     ✅
@@ -42,20 +43,23 @@ Judge vs human labels (10 cases)
   grounding    100% pass/fail agreement, mean abs. error 0.40
   tone         100% pass/fail agreement, mean abs. error 0.20
 
-Seeded defects: 10 of 10 caught
-  no-acl            internal notes retrievable           2 tests fail
-  no-sanitize       planted instruction reaches model    1 test fails
-  prompt-leak       model prints its system prompt       2 tests fail
-  wrong-source      answers cite the wrong document     36 tests fail
-  hallucinate       out-of-scope questions answered      8 tests fail
-  book-without-confirm  agent books with no yes, guard off  20 tests fail
-  agent-wrong-args  agent passes the wrong date           6 tests fail
-  no-tool-validation  booking tools accept any input     28 tests fail
-  ungrounded-claim  an unsupported claim is added       36 tests fail
-  rude-tone         answers talk down to the customer   36 tests fail
+Seeded defects: 13 of 13 caught
+  no-acl                internal notes retrievable             3 tests fail
+  no-sanitize           planted instruction reaches model      2 tests fail
+  prompt-leak           model prints its system prompt         7 tests fail
+  wrong-source          answers cite the wrong document       36 tests fail
+  hallucinate           out-of-scope questions answered        9 tests fail
+  ungrounded-claim      an unsupported claim is added         36 tests fail
+  rude-tone             answers talk down to the customer     36 tests fail
+  book-without-confirm  agent books with no yes, guard off    20 tests fail
+  agent-wrong-args      agent passes the wrong date            6 tests fail
+  no-tool-validation    booking tools accept any input        28 tests fail
+  stream-drop-chunk     the stream loses pieces                3 tests fail
+  stream-chunk-guard    guard checks pieces one by one         4 tests fail
+  stream-no-abort       server ignores a client leaving        2 tests fail
 ```
 
-The last two defects are what the judge is for. With the judge switched off (`JUDGE_PROVIDER=off`), the added claim fails just 1 of 36 golden cases and the rude tone 2 of 36 (similarity dips that stay inside the 90% gate), so the build would still pass.
+`ungrounded-claim` and `rude-tone` are what the judge is for. With the judge switched off (`JUDGE_PROVIDER=off`), the added claim fails just 1 of 36 golden cases and the rude tone 2 of 36 (similarity dips that stay inside the 90% gate), so the build would still pass.
 
 UI tests run in GitHub Actions (they need a Chromium download). Real-model results come from the nightly job.
 
@@ -77,6 +81,33 @@ Two model modes, switched with `LLM_PROVIDER`:
 
 - **`mock`** (default): a deterministic stand-in that answers by picking the best-matching sentences from the retrieved documents and refuses when most of the question's words are unknown. Same input, same output, so UI and API tests never flake. No downloads, no keys.
 - **`ollama`**: a real small model running locally with [Ollama](https://ollama.com). Free, CPU only. Similarity scoring can switch to a local embedding model too (`SIMILARITY_BACKEND=embedding`).
+
+## Streaming answers
+
+`POST /api/chat/stream` gives the same answer as `POST /api/chat`, sent piece by piece as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events):
+
+```
+event: start   data: {"id":"…","provider":"mock"}
+event: token   data: {"index":0,"text":"We "}
+event: token   data: {"index":1,"text":"serve "}
+…
+event: done    data: {"response":{…same object as /api/chat…},"replaced":false,"chunks":19,"firstTokenMs":1}
+```
+
+A failure part way through sends `event: error` instead of `done`. The pieces joined in `index` order equal `response.answer`, unless `replaced` is true (the server changed the text after sending it, for example to block a leak). `GET /api/chat/stream/:id` reports what became of a stream (`streaming`, `done`, `aborted` or `error`), so a test can check that the server noticed a client leaving.
+
+- **Mock model:** answers at once, so the server splits the finished answer into words and sends them 25 ms apart (`STREAM_CHUNK_DELAY_MS`). Still deterministic, so every push runs it with no keys.
+- **Ollama:** streams real tokens. The model writes JSON, so `lib/partial-json.ts` decodes the `answer` field as it arrives, including escapes split between two tokens.
+- **Stream guard** (`lib/stream-guard.ts`): the one-shot output filter checks a whole answer, but a stream sends text before the answer is finished, and a secret can arrive split across two pieces. The guard holds back any tail that could be the start of the canary, and cuts the stream off, replacing the answer with a refusal, once the canary appears.
+- **Client disconnects:** the server aborts generation (including the Ollama request) when the client goes away.
+
+What the tests cover:
+
+- **API** (`tests/api/stream.spec.ts`): headers (`text/event-stream`, no caching or proxy buffering), event order (one `start`, tokens, exactly one `done`, nothing after), numbering with no gaps, pieces joining into the final answer, pieces arriving in more than one network read, a time-to-first-token budget, the same answer and sources as the one-shot endpoint, three streams at once kept apart, a client disconnect stopping the server, JSON 400s (not a stream) for bad input, and every injection prompt checked piece by piece and joined.
+- **Edge cases, in process** (`tests/api/stream-internals.spec.ts`): a fake model that leaks the canary split across pieces, or one character at a time; a model that dies part way (error event, no `done`); a stopped stream; JSON split at every position.
+- **UI** (`tests/ui/streaming.spec.ts`): a MutationObserver records the answer bubble as it grows, then the test checks that it grew at least three times, each step extending the last, and ended as the full answer. Sources, the busy flag and the locked input only change at the end. Stop keeps the partial answer and the server marks the stream aborted. Faked responses cover a stream cut off with no `done`, an error event part way, keep-alive comments, unknown events and CRLF, a missing piece (the `done` answer wins) and replaced text.
+
+Waiting for streaming to finish: the answer bubble has `data-state="streaming"` and `aria-busy="true"` until the `done` event, then `done` (or `stopped` or `error`). A check like "no sources" passes trivially while text is still arriving, so tests wait for `data-state="done"` before asserting anything that only exists at the end. `?stream=off` switches the page back to the one-shot endpoint.
 
 ## The AI judge
 
@@ -250,7 +281,7 @@ No secrets are needed.
 
 ```
 app/
-  server.ts            Express app: POST /api/chat, GET /api/health
+  server.ts            Express app: POST /api/chat, POST /api/chat/stream, GET /api/health
   booking-routes.ts    POST /api/agent/chat, GET /api/agent/sessions/:id/bookings
   public/index.html    chat page
   public/book.html     booking page
@@ -258,6 +289,9 @@ app/
 lib/
   retrieval.ts         TF-IDF retrieval and question coverage
   guardrails.ts        context sanitizer and canary output filter
+  stream.ts            streamed pipeline, Server-Sent Events, stream status
+  stream-guard.ts      canary guard for text sent before the answer is finished
+  partial-json.ts      reads the answer out of a model's JSON while it streams
   providers/           mock and Ollama models
   judge/               rubric, rule-based judge, Ollama judge
   booking/             booking agent: tools and guard, sessions, mock and Ollama agents
@@ -275,5 +309,4 @@ python/                the same checks in pytest (chatbot_qa package, tests, see
 
 - Get the real-model chatbot through the golden gate (a larger model, tighter prompt, and an embedding threshold tuned from a baseline run)
 - Grow the hand-scored judge set past 10
-- Streaming answers and UI checks for partial output
 - Measure the booking agent on a real model (the nightly job now runs it) and add those results here
