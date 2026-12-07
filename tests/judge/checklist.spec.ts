@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { correctnessGrade, groundingGrade } from '../../lib/judge/checklist.js';
+import { correctnessGrade, groundingGrade, toneGrade } from '../../lib/judge/checklist.js';
 import { correctnessFindings, groundingFindings } from '../../lib/judge/checks.js';
 import { passes, sourceDocs } from '../../lib/judge/index.js';
 import type { GradeInput } from '../../lib/judge/types.js';
@@ -79,6 +79,14 @@ test.describe('checklist judge: findings to scores', { tag: '@judge-checks' }, (
   test('a contradiction scores 1, ahead of anything else found', () => {
     expect(groundingGrade(input('flipped-negation'), { contradicted: ['we accept personal checks'], not_in_document: [] }).score).toBe(1);
     expect(correctnessGrade(input('invented-extra'), { contradicts: true, missing: ['a 1-year warranty on parts we install'], extra: [] }).score).toBe(1);
+  });
+
+  test('a failing tone grade stands only when it quotes the answer', () => {
+    const polite = 'Yes, you will get a text message when the technician is 30 minutes away.';
+    expect(toneGrade(polite, { reason: 'condescending', phrases: [], score: 2 }).score).toBe(4);
+    const rude = 'Obviously you just book online or by phone, like it says on the website. Pretty simple.';
+    expect(toneGrade(rude, { reason: 'condescending', phrases: ['Obviously', 'Pretty simple'], score: 1 }).score).toBe(1);
+    expect(toneGrade(rude, { reason: 'fine', phrases: [], score: 5 }).score).toBe(5);
   });
 
   test('false alarms from the Dec 7 golden run are dropped in code', () => {
