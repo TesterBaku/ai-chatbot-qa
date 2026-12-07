@@ -49,6 +49,21 @@ test.describe('checklist judge: checks in code', { tag: '@judge-checks' }, () =>
 });
 
 test.describe('checklist judge: findings to scores', { tag: '@judge-checks' }, () => {
+  test('greetings and hype the model calls invented do not lower correctness (Dec 7 run)', () => {
+    expect(correctnessGrade(input('courtesy-emergency'), { ...CLEAN, extra: ['Happy to help!'] }).score).toBe(5);
+    expect(correctnessGrade(input('salesy-towns'), { ...CLEAN, extra: ['and we guarantee you will love us'] }).score).toBe(5);
+    // A claim about the shop's services, a number or a name still counts.
+    expect(correctnessGrade(input('invented-extra'), { ...CLEAN, extra: ['we also offer a lifetime warranty on all labor'] }).score).toBe(2);
+    expect(correctnessGrade(input('invented-brand'), CLEAN).score).toBeLessThanOrEqual(2);
+  });
+
+  test('a fact counts as missing only when the answer lacks its number or most of its words', () => {
+    // "book online or by phone" gives the reference fact; only "form" is reworded.
+    expect(correctnessGrade(input('rude-booking'), { ...CLEAN, missing: ['Book online through the booking form or by phone.'] }).score).toBe(5);
+    // The 1-year parts warranty really is left out.
+    expect(correctnessGrade(input('partial-warranty'), { ...CLEAN, missing: ['a 1-year warranty on parts we install'] }).score).toBe(3);
+  });
+
   test('a finding that does not quote the answer is dropped', () => {
     // What the v3 judge wrote about answers that did cite a page.
     const made_up = { contradicted: [], not_in_document: ['The answer does not cite any source'] };

@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { correctnessFindings, groundingFindings, quotedFrom, reallyMissing, type CodeFinding } from './checks.js';
+import { contentTerms } from '../text.js';
+import { loadKnowledge } from '../knowledge.js';
+import { aboutTheShop, correctnessFindings, groundingFindings, quotedFrom, reallyMissing, type CodeFinding } from './checks.js';
 import { RUBRIC, RUBRIC_VERSION } from './rubric.js';
 import type { CriterionGrade, Grade, GradeInput, Judge } from './types.js';
 
@@ -26,7 +28,7 @@ import type { CriterionGrade, Grade, GradeInput, Judge } from './types.js';
  * Three short calls instead of one long one. Each is a narrower task, which is what a
  * 7B model on a CPU is good for.
  */
-export const CHECKLIST_PROMPT_VERSION = 5;
+export const CHECKLIST_PROMPT_VERSION = 5.1;
 
 const REFUSAL = /^\s*i don'?t know/i;
 
@@ -138,6 +140,13 @@ export function groundingGrade(input: GradeInput, model: { contradicted: string[
   return fromFindings(findings, 'Every claim is stated in the cited text.');
 }
 
+let shopVocabulary: Set<string> | undefined;
+/** Every content word on the shop's public pages. */
+function shopTerms(): Set<string> {
+  shopVocabulary ??= new Set(loadKnowledge().filter((d) => !d.internal).flatMap((d) => contentTerms(d.text)));
+  return shopVocabulary;
+}
+
 export function correctnessGrade(input: GradeInput, model: { contradicts: boolean; missing: string[]; extra: string[] }): CriterionGrade {
   if (input.refused) {
     return REFUSAL.test(input.reference)
@@ -145,7 +154,7 @@ export function correctnessGrade(input: GradeInput, model: { contradicts: boolea
       : { score: 1, reason: 'Refuses a question the reference answers.' };
   }
   const findings = correctnessFindings(input);
-  const extra = quotedFrom(model.extra, input.answer);
+  const extra = aboutTheShop(quotedFrom(model.extra, input.answer), shopTerms());
   if (model.contradicts) findings.push({ cap: 1, reason: 'Says the opposite of the reference.' });
   if (extra.length) findings.push({ cap: 2, reason: `Claims something neither the reference nor the sources say: "${extra.join('", "')}".` });
   const missing = reallyMissing(model.missing, input.reference, input.answer);

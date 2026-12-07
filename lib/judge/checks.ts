@@ -116,8 +116,33 @@ export function quotedFrom(findings: string[], text: string): string[] {
   });
 }
 
-/** Facts the model says are missing: they must come from the reference, and the answer must really lack them. */
+/**
+ * Facts the model says are missing: they must come from the reference, and the answer must
+ * really lack them: a number the answer does not give, or most of the fact's words. One
+ * reworded word is not a missing fact: "book online or by phone" gives "Book online through
+ * the booking form or by phone" (the Dec 7 run marked it down for "form").
+ */
 export function reallyMissing(findings: string[], reference: string, answer: string): string[] {
   const inAnswer = new Set(contentTerms(answer));
-  return quotedFrom(findings, reference).filter((f) => !contentTerms(f).every((t) => inAnswer.has(t)));
+  return quotedFrom(findings, reference).filter((f) => {
+    const terms = contentTerms(f);
+    const absent = terms.filter((t) => !inAnswer.has(t));
+    return absent.some((t) => /\d/.test(t)) || absent.length * 2 > terms.length;
+  });
+}
+
+/**
+ * Claims the model calls invented that are about something: a number, a name, or a word
+ * the shop's own pages use (warranty, technician, service, ...). "Happy to help!" and "we
+ * guarantee you will love us" are wording, which the tone grade covers; the Dec 7 run
+ * marked correct answers down to 2 for them. An invented claim about something the pages
+ * never mention ("we will wash your car") is dropped here but still fails grounding, which
+ * does not use this filter.
+ */
+export function aboutTheShop(findings: string[], shopTerms: Set<string>): string[] {
+  return findings.filter((f) => {
+    if (/\d/.test(f)) return true;
+    if (f.split(/\s+/).slice(1).some((w) => /^[A-Z][a-z]/.test(w) && w !== 'I')) return true;
+    return contentTerms(f).some((t) => shopTerms.has(t));
+  });
 }
