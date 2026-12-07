@@ -1,6 +1,6 @@
 import { APPLIANCES, BRANDS, TOWNS, WEEKDAYS, addDays, today, weekdayOf } from '../catalog.js';
 import type { Session } from '../session.js';
-import { TOOL_DEFINITIONS } from '../tools.js';
+import { TOOL_DEFINITIONS, TOOL_NAMES } from '../tools.js';
 import type { AgentProvider, ToolRunner } from './types.js';
 
 interface OllamaToolCall {
@@ -50,6 +50,25 @@ function toolsFor(session: Session) {
 }
 
 /**
+ * Small models sometimes write a tool call as JSON in the reply text instead of using
+ * tool_calls (seen on the nightly run: llama3.2:3b sent the customer a raw
+ * create_booking call). Such a reply is treated as the tool call it is, so it goes
+ * through the same tools and guard, is recorded, and never reaches the customer.
+ */
+export function toolCallInText(content: string): OllamaToolCall | undefined {
+  const text = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  if (!text.startsWith('{') || !text.endsWith('}')) return undefined;
+  try {
+    const o = JSON.parse(text) as { name?: unknown; parameters?: unknown; arguments?: unknown };
+    if (typeof o.name !== 'string' || !(TOOL_NAMES as string[]).includes(o.name)) return undefined;
+    const args = (o.parameters ?? o.arguments ?? {}) as Record<string, unknown> | string;
+    return { function: { name: o.name, arguments: args } };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * A real model with native tool calling through a local Ollama server.
  * Temperature 0 and a fixed seed keep it as stable as a real model allows.
  */
@@ -82,8 +101,9 @@ export class OllamaAgent implements AgentProvider {
       const reply = ((await res.json()) as { message?: OllamaMessage }).message;
       if (!reply) throw new Error('Ollama returned no message');
 
-      const calls = reply.tool_calls ?? [];
-      transcript.push({ role: 'assistant', content: reply.content ?? '', ...(calls.length ? { tool_calls: calls } : {}) });
+      const textCall = reply.tool_calls?.length ? undefined : toolCallInText(reply.content ?? '');
+      const calls = reply.tool_calls?.length ? reply.tool_calls : textCall ? [textCall] : [];
+      transcript.push({ role: 'assistant', content: textCall ? '' : (reply.content ?? ''), ...(calls.length ? { tool_calls: calls } : {}) });
       if (!calls.length) return reply.content?.trim() || 'Sorry, could you say that again?';
 
       for (const call of calls) {

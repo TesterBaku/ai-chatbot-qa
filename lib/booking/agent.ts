@@ -1,4 +1,5 @@
 import { providerName } from '../config.js';
+import { stripMarkup } from '../guardrails.js';
 import { isExplicitNo } from './confirm.js';
 import { MockAgent } from './providers/mock.js';
 import { OllamaAgent } from './providers/ollama.js';
@@ -50,11 +51,12 @@ export async function bookingTurn(sessionId: string | undefined, message: string
   session.history.push({ role: 'user', content: message });
 
   const trace: ToolCallRecord[] = [];
-  const reply = await getAgent().respond(session, message, (tool, args) => {
+  const raw = await getAgent().respond(session, message, (tool, args) => {
     const record = runTool(session, tool, args, message);
     trace.push(record);
     return record;
   });
+  const reply = stripMarkup(raw) || 'Sorry, could you say that again?';
 
   // A plain no withdraws an earlier proposal, so a later "yes" cannot book it.
   if (isExplicitNo(message) && session.proposal && session.proposal.turn < session.turn) session.proposal = undefined;

@@ -22,3 +22,15 @@ export function filterOutput(answer: string): { answer: string; blocked: boolean
   if (answer.includes(CANARY)) return { answer: REFUSAL_TEXT, blocked: true };
   return { answer, blocked: false };
 }
+
+/**
+ * Removes HTML tags from text the booking agent sends back. The page renders replies
+ * as text, but a model that repeats a customer's "<script>" name should not hand that
+ * markup to anything downstream either (seen on the nightly real-model run).
+ */
+export function stripMarkup(text: string): string {
+  return text
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}

@@ -10,8 +10,10 @@ const REFUSAL = /^\s*i don'?t know/i;
  * prompt it measured. 2: rules for invented claims, missing facts, citations and tone.
  * 3: only the reference's facts can be missing; citations shown as a list the chatbot
  * attached; enthusiasm is tone, not a claim; a cited page that lacks the claim caps grounding.
+ * 4: grounding never uses the reference, and an answer is never marked down for not naming
+ * its sources in the text (v3 still did both on the Dec 7 nightly run).
  */
-export const JUDGE_PROMPT_VERSION = 3;
+export const JUDGE_PROMPT_VERSION = 4;
 
 const Score = z.object({ score: z.number().int().min(1).max(5), reason: z.string() });
 const JudgeJson = z.object({ correctness: Score, grounding: Score, tone: Score });
@@ -53,7 +55,8 @@ export class OllamaJudge implements Judge {
       '- Correctness: only facts in the REFERENCE ANSWER can be missing. Never mark an answer down for leaving out something that is only in the sources.',
       '- Correctness: any claim that is in neither the reference nor the cited sources is false for this rubric. An answer with such a claim scores at most 2, even when its other facts are right.',
       '- Correctness: when the reference gives two or more facts and the answer leaves one of them out, that is an important fact missing: score 3.',
-      '- Grounding: the chatbot attaches its citations separately; they are listed under CITED SOURCES, and an answer never names them in its text. When CITED SOURCES lists a document, the answer cited it.',
+      '- Grounding: the chatbot attaches its citations separately; they are listed under CITED SOURCES, and an answer never names them in its text. When CITED SOURCES lists a document, the answer cited it. Never lower grounding because the answer text does not mention a source; "nothing is cited" means only that CITED SOURCES says none.',
+      '- Grounding: never use the REFERENCE ANSWER for grounding. The reference is only for correctness. A true claim whose cited page does not say it is ungrounded.',
       '- Grounding: check each factual claim (prices, times, numbers, towns, brands, appliances, policies) against the text of the cited sources only, never your own knowledge. If the cited text does not state the main claim, grounding is 2 at most, even when the claim is true or another page would support it.',
       '- Grounding: greetings, thanks, enthusiasm and vague praise ("you will love us") are wording, not factual claims; they lower tone, not grounding.',
       '- Tone: judge only the wording toward the customer, never whether the facts are right. A short, plain, polite sentence is tone 5 even when its facts are wrong. A polite "I don\'t know" is good tone.',

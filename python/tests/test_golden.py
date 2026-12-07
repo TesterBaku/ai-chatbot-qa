@@ -4,6 +4,7 @@ Each case runs EVAL_RUNS times (1 for the mock, 3 for a real model) and passes
 when most runs pass. Hard checks come first, then similarity, then the judge.
 """
 
+import json
 import os
 
 import pytest
@@ -34,6 +35,7 @@ def test_golden(case, chat, record):
         pytest.skip(f"quarantined: {case.quarantine}")
 
     runs: list[list[str]] = []
+    answers: list[str] = []
     scores: list[float] = []
     grades: list[str] = []
     for _ in range(RUNS):
@@ -65,6 +67,7 @@ def test_golden(case, chat, record):
             grades.append(score_line(grade))
             problems += grade_problems(grade)
         runs.append(problems)
+        answers.append(res.answer)
 
     passed = sum(1 for p in runs if not p)
     record("similarity", ",".join(f"{s:.3f}" for s in scores))
@@ -72,4 +75,7 @@ def test_golden(case, chat, record):
     if grades:
         record("judge", ",".join(grades))
     detail = " | ".join(f"run {i + 1}: {'; '.join(p) or 'ok'}" for i, p in enumerate(runs))
-    assert passed > RUNS / 2, f"passed {passed} of {RUNS} runs. Problems: {detail}"
+    # The first failing answer goes in the message, so a nightly failure reads from the log alone.
+    bad = next((i for i, p in enumerate(runs) if p), None)
+    shown = "" if bad is None else f" First failing answer (run {bad + 1}): {json.dumps(answers[bad][:300])}"
+    assert passed > RUNS / 2, f"passed {passed} of {RUNS} runs. Problems: {detail}.{shown}"

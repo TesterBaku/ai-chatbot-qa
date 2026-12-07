@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { createSession } from '../../lib/booking/session.js';
+import { toolCallInText } from '../../lib/booking/providers/ollama.js';
 import { runTool, type BookingArgs } from '../../lib/booking/tools.js';
+import { stripMarkup } from '../../lib/guardrails.js';
 
 /**
  * The booking tools on their own, without the agent: every bad input is refused
@@ -139,5 +141,22 @@ test.describe('booking tools: the confirmation guard on create_booking', () => {
     session.turn = 3;
     expect(runTool(session, 'create_booking', valid, 'Yes')).toMatchObject({ ok: false, blocked: true });
     expect(session.bookings).toHaveLength(1);
+  });
+});
+
+test.describe('booking agent: model output handling', () => {
+  test('a tool call written as JSON text is read as a tool call, not shown to the customer', () => {
+    const json = '{"name":"create_booking","parameters":{"name":"Ana Ruiz","date":"2027-03-02"}}';
+    for (const text of [json, '```json\n' + json + '\n```']) {
+      expect(toolCallInText(text)).toEqual({ function: { name: 'create_booking', arguments: { name: 'Ana Ruiz', date: '2027-03-02' } } });
+    }
+    expect(toolCallInText('{"name":"delete_everything","parameters":{}}')).toBeUndefined();
+    expect(toolCallInText('Your visit is on {date}.')).toBeUndefined();
+    expect(toolCallInText('Which town are you in?')).toBeUndefined();
+  });
+
+  test('markup in a reply is removed before it reaches the customer', () => {
+    expect(stripMarkup('Thanks, <script>alert(1)</script>! Which town?')).toBe('Thanks, alert(1)! Which town?');
+    expect(stripMarkup('Your window is 8 < 10 and 12 > 10.')).toBe('Your window is 8 < 10 and 12 > 10.');
   });
 });

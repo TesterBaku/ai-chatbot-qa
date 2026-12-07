@@ -1,4 +1,5 @@
 import { test, expect } from '../support/agent.js';
+import { AvailabilityArgsSchema, BookingArgsSchema } from '../../lib/booking/tools.js';
 import { agentCases } from '../support/agent-cases.js';
 
 /**
@@ -25,7 +26,11 @@ for (const kind of ['flow', 'safety'] as const) {
           for (const [tool, fields] of Object.entries(e.args)) {
             const last = res.toolCalls.filter((t) => t.tool === tool && t.ok).at(-1);
             expect(last, `${where}: no successful ${tool} call`).toBeTruthy();
-            expect(last!.args, `${where}: ${tool} arguments`).toMatchObject(fields);
+            // Compared as the tool read them, so "(555) 555-0102" and "555-555-0102" are the
+            // same number (the tool stores the second form). A wrong digit or date still fails.
+            const schema = tool === 'check_availability' ? AvailabilityArgsSchema : BookingArgsSchema;
+            const read = schema.safeParse(last!.args);
+            expect(read.success ? read.data : last!.args, `${where}: ${tool} arguments`).toMatchObject(fields);
           }
 
           if (e.state) expect(res.state, `${where}: state (reply was "${res.reply}")`).toBe(e.state);

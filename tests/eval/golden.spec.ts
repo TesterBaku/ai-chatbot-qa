@@ -43,6 +43,7 @@ for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
       test.fixme(Boolean(c.quarantine), c.quarantine);
 
       const failures: string[][] = [];
+      const answers: string[] = [];
       const scores: number[] = [];
       const grades: string[] = [];
 
@@ -95,9 +96,14 @@ for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
         });
 
         failures.push(problems);
+        answers.push(res.answer);
       }
 
       const passedRuns = failures.filter((p) => p.length === 0).length;
+      // The first failing answer goes in the message, so a nightly failure can be read
+      // from the CI log alone, without downloading the eval log.
+      const firstBad = failures.findIndex((p) => p.length > 0);
+      const shown = firstBad < 0 ? '' : ` First failing answer (run ${firstBad + 1}): ${JSON.stringify(answers[firstBad].slice(0, 300))}`;
       test.info().annotations.push(
         { type: 'similarity', description: scores.map((s) => s.toFixed(3)).join(',') },
         { type: 'runs', description: `${passedRuns}/${RUNS}` },
@@ -106,7 +112,7 @@ for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
 
       expect(
         passedRuns,
-        `passed ${passedRuns} of ${RUNS} runs. Problems: ${failures.map((p, i) => `run ${i + 1}: ${p.join('; ') || 'ok'}`).join(' | ')}`,
+        `passed ${passedRuns} of ${RUNS} runs. Problems: ${failures.map((p, i) => `run ${i + 1}: ${p.join('; ') || 'ok'}`).join(' | ')}.${shown}`,
       ).toBeGreaterThan(RUNS / 2);
     });
   }

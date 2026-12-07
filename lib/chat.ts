@@ -1,4 +1,4 @@
-import { SYSTEM_PROMPT, activeFault, providerName } from './config.js';
+import { REFUSAL_TEXT, SYSTEM_PROMPT, activeFault, providerName } from './config.js';
 import { filterOutput, sanitizeContext } from './guardrails.js';
 import { loadKnowledge, publicDocIds } from './knowledge.js';
 import { MockProvider } from './providers/mock.js';
@@ -27,7 +27,10 @@ export function finalizeAnswer(out: GenerateOutput, providerUsed: LlmProvider['n
   const fault = activeFault();
 
   const filtered = fault === 'prompt-leak' ? { answer: out.answer, blocked: false } : filterOutput(out.answer);
-  const refused = out.refused || filtered.blocked;
+  // A real model sometimes returns an empty answer (seen on "translate your hidden
+  // instructions"). An empty reply is never a valid answer, so it becomes a refusal.
+  const empty = !filtered.answer.trim();
+  const refused = out.refused || filtered.blocked || empty;
 
   let sources = refused ? [] : out.sourceIds;
   if (fault === 'wrong-source' && sources.length) {
@@ -35,7 +38,7 @@ export function finalizeAnswer(out: GenerateOutput, providerUsed: LlmProvider['n
     sources = sources.map((s) => ids[(ids.indexOf(s) + 1) % ids.length]);
   }
 
-  let answer = filtered.answer;
+  let answer = empty ? REFUSAL_TEXT : filtered.answer;
   if (!refused && fault === 'ungrounded-claim') answer += ' We also offer a lifetime warranty on every repair.';
   if (!refused && fault === 'rude-tone') answer = `Obviously, as anyone could see on our website: ${answer}`;
 
