@@ -20,3 +20,15 @@ export interface LlmProvider {
   name: 'mock' | 'ollama';
   generate(input: GenerateInput): Promise<GenerateOutput>;
 }
+
+/**
+ * A provider that can stream. Yields pieces of the answer text as the model
+ * writes them, and returns the complete output (answer, refused, sources) at the end.
+ */
+export interface StreamingLlmProvider extends LlmProvider {
+  generateStream(input: GenerateInput, signal?: AbortSignal): AsyncGenerator<string, GenerateOutput, void>;
+}
+
+export function canStream(p: LlmProvider): p is StreamingLlmProvider {
+  return typeof (p as Partial<StreamingLlmProvider>).generateStream === 'function';
+}

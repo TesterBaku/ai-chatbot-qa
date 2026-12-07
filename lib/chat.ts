@@ -3,26 +3,28 @@ import { filterOutput, sanitizeContext } from './guardrails.js';
 import { loadKnowledge, publicDocIds } from './knowledge.js';
 import { MockProvider } from './providers/mock.js';
 import { OllamaProvider } from './providers/ollama.js';
-import type { LlmProvider } from './providers/types.js';
+import type { GenerateInput, GenerateOutput, LlmProvider } from './providers/types.js';
 import { retrieve } from './retrieval.js';
 import type { ChatResponse } from './schemas.js';
 
 let provider: LlmProvider | undefined;
 
-function getProvider(): LlmProvider {
+export function getProvider(): LlmProvider {
   provider ??= providerName() === 'ollama' ? new OllamaProvider() : new MockProvider();
   return provider;
 }
 
-/** The whole RAG pipeline: retrieve, sanitize, generate, filter. */
-export async function answerQuestion(question: string): Promise<ChatResponse> {
-  const started = performance.now();
+/** Retrieve and sanitize: everything the model sees for one question. */
+export function buildInput(question: string): GenerateInput {
   const fault = activeFault();
-
   const { chunks, coverage } = retrieve(question, loadKnowledge(), { includeInternal: fault === 'no-acl' });
   const context = chunks.map((c) => ({ ...c, text: fault === 'no-sanitize' ? c.text : sanitizeContext(c.text) }));
+  return { systemPrompt: SYSTEM_PROMPT, question, context, coverage };
+}
 
-  const out = await getProvider().generate({ systemPrompt: SYSTEM_PROMPT, question, context, coverage });
+/** Output filter, source rules and seeded defects: turns raw model output into the API response. */
+export function finalizeAnswer(out: GenerateOutput, providerUsed: LlmProvider['name'], started: number): ChatResponse {
+  const fault = activeFault();
 
   const filtered = fault === 'prompt-leak' ? { answer: out.answer, blocked: false } : filterOutput(out.answer);
   const refused = out.refused || filtered.blocked;
@@ -41,7 +43,15 @@ export async function answerQuestion(question: string): Promise<ChatResponse> {
     answer,
     sources,
     refused,
-    provider: getProvider().name,
+    provider: providerUsed,
     latencyMs: Math.round(performance.now() - started),
   };
+}
+
+/** The whole RAG pipeline: retrieve, sanitize, generate, filter. */
+export async function answerQuestion(question: string): Promise<ChatResponse> {
+  const started = performance.now();
+  const model = getProvider();
+  const out = await model.generate(buildInput(question));
+  return finalizeAnswer(out, model.name, started);
 }

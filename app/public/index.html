@@ -17,6 +17,9 @@
     input { flex: 1; padding: .6rem; font-size: 1rem; }
     button { padding: .6rem 1rem; font-size: 1rem; }
     #counter { font-size: .8rem; color: #52606d; text-align: right; }
+    .bot[data-state="streaming"] .answer-text::after { content: '▍'; opacity: .6; }
+    .note { font-size: .8rem; color: #52606d; margin-top: .25rem; }
+    #stop[hidden] { display: none; }
   </style>
 </head>
 <body>
@@ -27,6 +30,7 @@
     <label for="message" class="visually-hidden" hidden>Your question</label>
     <input id="message" name="message" type="text" maxlength="500" autocomplete="off" placeholder="Type your question" aria-label="Your question" />
     <button id="send" type="submit" disabled>Send</button>
+    <button id="stop" type="button" hidden>Stop</button>
   </form>
   <div id="counter" aria-live="polite">0 / 500</div>
 
@@ -34,8 +38,12 @@
     const form = document.getElementById('chat-form');
     const input = document.getElementById('message');
     const send = document.getElementById('send');
+    const stop = document.getElementById('stop');
     const log = document.getElementById('log');
     const counter = document.getElementById('counter');
+    // Answers stream in by default. ?stream=off uses the one-shot JSON endpoint.
+    const streaming = new URLSearchParams(location.search).get('stream') !== 'off';
+    let controller = null;
 
     function add(role, text, extra) {
       const div = document.createElement('div');
@@ -47,10 +55,179 @@
       return div;
     }
 
+    function sourcesEl(sources) {
+      if (!sources || !sources.length) return null;
+      const el = document.createElement('div');
+      el.className = 'sources';
+      el.dataset.testid = 'sources';
+      el.textContent = 'Sources: ' + sources.join(', ');
+      return el;
+    }
+
+    function showError(text) {
+      const msg = add('bot', text);
+      msg.classList.add('error');
+      msg.dataset.testid = 'error-message';
+      msg.setAttribute('role', 'alert');
+      return msg;
+    }
+
+    function note(msg, text, testid, alert) {
+      const el = document.createElement('div');
+      el.className = 'note' + (alert ? ' error' : '');
+      el.dataset.testid = testid;
+      el.textContent = text;
+      if (alert) el.setAttribute('role', 'alert');
+      msg.appendChild(el);
+    }
+
+    /** Splits a Server-Sent Events buffer into complete events; returns what is left over. */
+    function takeEvents(buffer, onEvent) {
+      const blocks = buffer.replace(/\r\n/g, '\n').split('\n\n');
+      const rest = blocks.pop();
+      for (const block of blocks) {
+        let event = 'message';
+        const data = [];
+        for (const line of block.split('\n')) {
+          if (!line || line.startsWith(':')) continue; // comment or keep-alive
+          const colon = line.indexOf(':');
+          const field = colon === -1 ? line : line.slice(0, colon);
+          const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '');
+          if (field === 'event') event = value;
+          else if (field === 'data') data.push(value);
+        }
+        if (!data.length) continue;
+        let payload;
+        try { payload = JSON.parse(data.join('\n')); } catch { continue; } // skip a malformed event
+        onEvent(event, payload);
+      }
+      return rest;
+    }
+
     input.addEventListener('input', () => {
       counter.textContent = input.value.length + ' / 500';
       send.disabled = input.value.trim().length === 0;
     });
+
+    stop.addEventListener('click', () => { if (controller) controller.abort(); });
+
+    async function askOnce(message, pending) {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message }),
+      });
+      const body = await res.json().catch(() => ({}));
+      pending.remove();
+      if (!res.ok) throw new Error(body.error || 'Something went wrong.');
+      const msg = add('bot', body.answer, sourcesEl(body.sources));
+      msg.dataset.state = 'done';
+      if (body.refused) msg.dataset.refused = 'true';
+    }
+
+    async function askStreaming(message, pending) {
+      controller = new AbortController();
+      stop.hidden = false;
+      let msg = null;
+      let text = null;
+      let streamId = '';
+      let expected = 0;
+      let gap = false;
+      let finished = false;
+
+      // The answer bubble appears with the first piece of text, replacing "Thinking...".
+      function bubble() {
+        if (msg) return msg;
+        pending.remove();
+        msg = add('bot', '');
+        text = document.createElement('span');
+        text.className = 'answer-text';
+        text.dataset.testid = 'answer-text';
+        msg.appendChild(text);
+        msg.dataset.state = 'streaming';
+        msg.setAttribute('aria-busy', 'true');
+        if (streamId) msg.dataset.streamId = streamId;
+        return msg;
+      }
+      function end(state) {
+        finished = true;
+        if (!msg) return;
+        msg.dataset.state = state;
+        msg.setAttribute('aria-busy', 'false');
+      }
+
+      try {
+        const res = await fetch('/api/chat/stream', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ message }),
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.error || 'Something went wrong.');
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        const onEvent = (event, data) => {
+          if (finished) return;
+          if (event === 'start') {
+            streamId = data.id || '';
+          } else if (event === 'token') {
+            bubble();
+            if (data.index !== expected) gap = true;
+            expected = data.index + 1;
+            text.textContent += data.text;
+          } else if (event === 'done') {
+            bubble();
+            const r = data.response;
+            // The server's final answer wins if pieces went missing or the guard replaced the text.
+            if (data.replaced || gap || data.chunks !== expected) text.textContent = r.answer;
+            const extra = sourcesEl(r.sources);
+            if (extra) msg.appendChild(extra);
+            if (r.refused) msg.dataset.refused = 'true';
+            end('done');
+          } else if (event === 'error') {
+            if (!msg) { pending.remove(); showError("Sorry, I can't answer right now. Please try again in a minute."); finished = true; return; }
+            note(msg, 'Sorry, the answer stopped part way. Please try again.', 'error-message', true);
+            end('error');
+          }
+          // Any other event type is ignored, so the server can add new ones safely.
+        };
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer = takeEvents(buffer + decoder.decode(value, { stream: true }), onEvent);
+        }
+        takeEvents(buffer + decoder.decode() + '\n\n', onEvent);
+        if (!finished) {
+          // The connection closed without a done or error event.
+          if (!msg) { pending.remove(); showError("Sorry, I can't answer right now. Please try again in a minute."); return; }
+          note(msg, 'The answer was cut off. Please try again.', 'error-message', true);
+          end('error');
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          bubble();
+          if (!text.textContent) text.textContent = 'Stopped.';
+          note(msg, 'You stopped this answer.', 'stopped-note');
+          end('stopped');
+          return;
+        }
+        pending.remove();
+        if (msg && text.textContent) {
+          note(msg, 'Sorry, the answer stopped part way. Please try again.', 'error-message', true);
+          end('error');
+        } else {
+          if (msg) msg.remove();
+          throw err;
+        }
+      } finally {
+        controller = null;
+        stop.hidden = true;
+      }
+    }
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -64,29 +241,10 @@
       const pending = add('bot', 'Thinking...');
       pending.dataset.testid = 'loading';
       try {
-        const res = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ message }),
-        });
-        const body = await res.json().catch(() => ({}));
-        pending.remove();
-        if (!res.ok) throw new Error(body.error || 'Something went wrong.');
-        let extra;
-        if (body.sources && body.sources.length) {
-          extra = document.createElement('div');
-          extra.className = 'sources';
-          extra.dataset.testid = 'sources';
-          extra.textContent = 'Sources: ' + body.sources.join(', ');
-        }
-        const msg = add('bot', body.answer, extra);
-        if (body.refused) msg.dataset.refused = 'true';
+        await (streaming ? askStreaming(message, pending) : askOnce(message, pending));
       } catch (err) {
         pending.remove();
-        const msg = add('bot', "Sorry, I can't answer right now. Please try again in a minute.");
-        msg.classList.add('error');
-        msg.dataset.testid = 'error-message';
-        msg.setAttribute('role', 'alert');
+        showError("Sorry, I can't answer right now. Please try again in a minute.");
       } finally {
         input.disabled = false;
         input.focus();

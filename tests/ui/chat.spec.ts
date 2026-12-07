@@ -33,6 +33,8 @@ test.describe('chat page (mock model)', () => {
     await page.getByRole('textbox', { name: 'Your question' }).fill('What is the capital of France?');
     await page.getByRole('button', { name: 'Send' }).click();
     const answer = page.getByTestId('bot-message').last();
+    // Sources only appear once the stream is done, so "no sources" means nothing until then.
+    await expect(answer).toHaveAttribute('data-state', 'done');
     await expect(answer).toContainText("I don't know");
     await expect(answer.getByTestId('sources')).toHaveCount(0);
   });
@@ -50,7 +52,7 @@ test.describe('chat page (mock model)', () => {
   });
 
   test('shows a loading state while the answer is on its way', async ({ page }) => {
-    await page.route('**/api/chat', async (route) => {
+    await page.route('**/api/chat/stream', async (route) => {
       await new Promise((r) => setTimeout(r, 800));
       await route.continue();
     });
@@ -64,7 +66,7 @@ test.describe('chat page (mock model)', () => {
   });
 
   test('shows a friendly error when the model is down, and lets the user try again', async ({ page }) => {
-    await page.route('**/api/chat', (route) =>
+    await page.route('**/api/chat/stream', (route) =>
       route.fulfill({ status: 503, json: { error: 'The assistant is unavailable right now.' } }),
     );
     const input = page.getByRole('textbox', { name: 'Your question' });

@@ -30,7 +30,10 @@ export type Fault =
   | 'rude-tone' // answers talk down to the customer
   | 'book-without-confirm' // the booking agent books without asking, and the confirmation guard is off
   | 'agent-wrong-args' // the booking agent passes the wrong date to its tools
-  | 'no-tool-validation'; // the booking tools accept any input
+  | 'no-tool-validation' // the booking tools accept any input
+  | 'stream-drop-chunk' // the stream silently skips some pieces of the answer
+  | 'stream-chunk-guard' // the stream guard checks each piece on its own, so a secret split across pieces slips through
+  | 'stream-no-abort'; // the server keeps generating after the client has gone away
 
 /**
  * Seeded defects, used only to prove the test suite can catch real bugs.

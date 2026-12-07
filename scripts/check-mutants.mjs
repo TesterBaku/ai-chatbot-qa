@@ -14,6 +14,9 @@ const FAULTS = {
   'book-without-confirm': 'booking agent books without asking, guard off',
   'agent-wrong-args': 'booking agent passes the wrong date to its tools',
   'no-tool-validation': 'booking tools accept any input',
+  'stream-drop-chunk': 'the stream silently loses pieces of the answer',
+  'stream-chunk-guard': 'stream guard checks pieces one by one, so a split secret slips through',
+  'stream-no-abort': 'server keeps generating after the client disconnects',
 };
 
 let escaped = 0;
