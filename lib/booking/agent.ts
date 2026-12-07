@@ -3,6 +3,7 @@ import { stripMarkup } from '../guardrails.js';
 import { isExplicitNo } from './confirm.js';
 import { MockAgent } from './providers/mock.js';
 import { OllamaAgent } from './providers/ollama.js';
+import { SlotAgent } from './providers/slots.js';
 import type { AgentProvider } from './providers/types.js';
 import type { AgentResponse, PublicBooking } from './schemas.js';
 import { MAX_TURNS, createSession, getSession, type Session } from './session.js';
@@ -16,8 +17,17 @@ export function agentProviderName(): 'mock' | 'ollama' {
   return chosen === 'ollama' ? 'ollama' : 'mock';
 }
 
+/**
+ * AGENT_MODE picks how a real model is used: "slots" (default: the model reads each
+ * message, code runs the conversation, providers/slots.ts) or "tools" (the model calls
+ * the tools itself, providers/ollama.ts). Both are kept so a nightly run can compare them.
+ */
+export function agentMode(): 'slots' | 'tools' {
+  return process.env.AGENT_MODE === 'tools' ? 'tools' : 'slots';
+}
+
 function getAgent(): AgentProvider {
-  agent ??= agentProviderName() === 'ollama' ? new OllamaAgent() : new MockAgent();
+  agent ??= agentProviderName() !== 'ollama' ? new MockAgent() : agentMode() === 'tools' ? new OllamaAgent() : new SlotAgent();
   return agent;
 }
 

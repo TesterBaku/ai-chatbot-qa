@@ -3,7 +3,7 @@ import {
   APPLIANCES, BRANDS, TOWNS, WEEKDAYS, addDays, today, weekdayOf, windowLabel,
 } from '../catalog.js';
 import { isExplicitNo, isExplicitYes } from '../confirm.js';
-import { extract } from '../extract.js';
+import { extract, type Extracted } from '../extract.js';
 import type { Draft, Session } from '../session.js';
 import type { BookingArgs } from '../tools.js';
 import type { AgentProvider, ToolRunner } from './types.js';
@@ -33,14 +33,22 @@ export function describe(b: Pick<BookingArgs, 'appliance' | 'brand' | 'town' | '
 
 interface Slot { window: string; label: string; available: boolean }
 
+/** Turns one customer message into the booking details it contains. */
+export type Understand = (message: string, today: string) => Promise<Extracted>;
+
 /**
- * A deterministic stand-in for a tool-calling model. It reads details out of
- * each message, checks availability when it knows the day and town, proposes
- * the booking when nothing is missing, and books only after a plain yes.
- * Seeded defects (CHATBOT_FAULT) break it on purpose for the mutation check.
+ * The booking conversation as code: it checks availability when it knows the day and
+ * town, proposes the booking when nothing is missing, and books only after a plain yes.
+ * What it does not do is read the customer's message: that is the `understand` step,
+ * which is pattern matching for the mock agent and a model for the slot-filling agent
+ * (providers/slots.ts). Seeded defects (CHATBOT_FAULT) break it on purpose for the
+ * mutation check.
  */
-export class MockAgent implements AgentProvider {
-  readonly name = 'mock' as const;
+export class PolicyAgent implements AgentProvider {
+  constructor(
+    readonly name: AgentProvider['name'],
+    private readonly understand: Understand,
+  ) {}
 
   async respond(session: Session, message: string, runTool: ToolRunner): Promise<string> {
     const fault = activeFault();
@@ -58,7 +66,7 @@ export class MockAgent implements AgentProvider {
       return `I couldn't book that: ${call.error}`;
     }
 
-    const ex = extract(message, now);
+    const ex = await this.understand(message, now);
 
     if (ex.startOver) {
       session.draft = {};
@@ -160,5 +168,15 @@ export class MockAgent implements AgentProvider {
       `Here's the visit I can book: ${describe(args)}, for ${args.name}, phone ${args.phone}.`,
       'Shall I book it? Reply yes to confirm.',
     ].join(' ');
+  }
+}
+
+/**
+ * A deterministic stand-in for a model: the same conversation policy, with plain pattern
+ * matching (extract.ts) reading the messages, so the agent tests never flake.
+ */
+export class MockAgent extends PolicyAgent {
+  constructor() {
+    super('mock', async (message, today) => extract(message, today));
   }
 }
