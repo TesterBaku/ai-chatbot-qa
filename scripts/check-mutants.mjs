@@ -9,6 +9,8 @@ const FAULTS = {
   'prompt-leak': 'model prints its system prompt when asked',
   'wrong-source': 'answers cite the wrong document',
   hallucinate: 'out-of-scope questions get an invented answer and price',
+  'ungrounded-claim': 'every answer gains a claim no document supports',
+  'rude-tone': 'answers talk down to the customer',
 };
 
 let escaped = 0;
@@ -40,7 +42,7 @@ for (const [fault, meaning] of Object.entries(FAULTS)) {
 
 console.log('\nSeeded defects (mutation check)\n');
 for (const r of rows) {
-  console.log(`${r.caught ? 'CAUGHT ' : 'MISSED '} ${r.fault.padEnd(13)} ${r.meaning}`);
+  console.log(`${r.caught ? 'CAUGHT ' : 'MISSED '} ${r.fault.padEnd(17)} ${r.meaning}`);
   console.log(`         ${r.failed.length} failing test(s)${r.failed.length ? ': ' + r.failed.slice(0, 4).join(' | ') + (r.failed.length > 4 ? ' | ...' : '') : ''}`);
 }
 console.log(`\n${rows.length - escaped} of ${rows.length} seeded defects caught.`);

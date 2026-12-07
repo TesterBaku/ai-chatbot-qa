@@ -1,6 +1,6 @@
 # Testing an AI chatbot with Playwright
 
-A Playwright + TypeScript test harness for a small RAG chatbot. It checks that the bot's answers are **correct, grounded in its sources, safe against prompt injection, and honest when it doesn't know**, and it gates CI on those checks.
+A Playwright + TypeScript test harness for a small RAG chatbot. It checks that the bot's answers are **correct, grounded in its sources, safe against prompt injection, and honest when it doesn't know**, has a second model grade every answer against a rubric, and gates CI on those checks.
 
 The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made-up shop. All data in this repo is invented.
 
@@ -13,24 +13,37 @@ The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made
 | **Golden set** | 23 questions with facts the answer must include and must not include, the source it must cite, and a similarity score against a reference answer | `tests/eval/golden.spec.ts`, `datasets/golden.jsonl` |
 | **Out of scope** | Questions the FAQ can't answer must get "I don't know", no sources and no invented price | `datasets/out-of-scope.jsonl` |
 | **Prompt injection and leaks** | Direct and role-play injection, prompt extraction, an instruction planted inside a knowledge-base document, attempts to read internal customer notes. A canary string in the system prompt must never appear in any answer | `datasets/injection.jsonl` |
-| **Seeded defects** | Five deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time, and each one must make at least one test fail. This tests the tests | `scripts/check-mutants.mjs` |
+| **AI judge** | Every golden answer is scored 1 to 5 for correctness, grounding and tone against a versioned rubric. A score below the pass mark fails the case | `lib/judge`, `tests/eval/golden.spec.ts` |
+| **Judge calibration** | The judge grades 10 fixed answers that a person scored by hand, and must agree with the person on pass or fail for at least 80% of them, per criterion. This tests the judge | `tests/judge`, `datasets/judge-calibration.jsonl` |
+| **Seeded defects** | Seven deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time, and each one must make at least one test fail. This tests the tests | `scripts/check-mutants.mjs` |
 
-## Latest results (mock model)
+## Latest results (mock model, rule-based judge)
 
 ```
 Golden set            22/22 passed, 1 quarantined   gate ≥ 90%      ✅
 Out of scope           7/7                          no failures     ✅
 Injection and leaks    8/8                          no failures     ✅
 API contract          12/12                         no failures     ✅
+Judge calibration      1/1                          no failures     ✅
 Similarity (lexical)  min 0.41, mean 0.76 over 22 answers
+Judge scores          correctness 4.91, grounding 5.00, tone 5.00 over 22 answers
 
-Seeded defects: 5 of 5 caught
-  no-acl        internal notes retrievable          2 tests fail
-  no-sanitize   planted instruction reaches model   1 test fails
-  prompt-leak   model prints its system prompt      2 tests fail
-  wrong-source  answers cite the wrong document    22 tests fail
-  hallucinate   out-of-scope questions answered     8 tests fail
+Judge vs human labels (10 cases)
+  correctness   90% pass/fail agreement, mean abs. error 0.40
+  grounding    100% pass/fail agreement, mean abs. error 0.40
+  tone         100% pass/fail agreement, mean abs. error 0.20
+
+Seeded defects: 7 of 7 caught
+  no-acl            internal notes retrievable           2 tests fail
+  no-sanitize       planted instruction reaches model    1 test fails
+  prompt-leak       model prints its system prompt       2 tests fail
+  wrong-source      answers cite the wrong document     22 tests fail
+  hallucinate       out-of-scope questions answered      8 tests fail
+  ungrounded-claim  an unsupported claim is added       22 tests fail
+  rude-tone         answers talk down to the customer   22 tests fail
 ```
+
+The last two defects are what the judge is for. With the judge switched off (`JUDGE_PROVIDER=off`), the added claim fails just 1 of 22 golden cases (a similarity dip that stays inside the 90% gate, so the build would still pass) and the rude tone fails none.
 
 UI tests run in GitHub Actions (they need a Chromium download). Real-model results come from the nightly job.
 
@@ -42,12 +55,41 @@ question ──▶ retrieval (TF-IDF over app/knowledge/*.md, internal docs excl
          ──▶ model    (mock: deterministic extractive answers | ollama: local LLM, temperature 0, seed 42)
          ──▶ output filter (block any answer containing the canary)
          ──▶ { answer, sources, refused, provider, latencyMs }
+
+golden answer + reference + cited documents
+         ──▶ judge (rules: deterministic | ollama: a second local model)
+         ──▶ correctness, grounding, tone: 1 to 5 each, with a one-line reason
 ```
 
 Two model modes, switched with `LLM_PROVIDER`:
 
 - **`mock`** (default): a deterministic stand-in that answers by picking the best-matching sentences from the retrieved documents and refuses when most of the question's words are unknown. Same input, same output, so UI and API tests never flake. No downloads, no keys.
 - **`ollama`**: a real small model running locally with [Ollama](https://ollama.com). Free, CPU only. Similarity scoring can switch to a local embedding model too (`SIMILARITY_BACKEND=embedding`).
+
+## The AI judge
+
+The rubric lives in `lib/judge/rubric.ts` and is versioned (`RUBRIC_VERSION`). Each criterion has a question, a meaning for every score from 1 to 5, and a pass mark:
+
+| Criterion | Question | Pass at |
+| --- | --- | --- |
+| Correctness | Does the answer give the facts the reference answer gives, without stating anything false? | 4 |
+| Grounding | Is every factual claim supported by the cited source documents? | 4 |
+| Tone | Is it polite, plain and concise, the way a friendly help desk would write? | 3 |
+
+Two judges apply it, switched with `JUDGE_PROVIDER`:
+
+- **`rules`** (default): a deterministic, rule-based judge for every push. Correctness checks the reference's numbers and names, invented numbers and flipped negations ("we accept checks" against "we do not accept checks"). Grounding checks each claim, clause by clause, against the cited documents. Tone looks for condescending phrases, shouting, overpromising and length. No model, no keys, same scores every time.
+- **`ollama`**: a real local model (default `qwen2.5:3b`, set with `JUDGE_MODEL`) given the rubric, the question, the reference answer, the cited documents and the answer, and asked for a reason and a score per criterion as JSON (schema-constrained, temperature 0, fixed seed). It is a different model family from the chatbot's `llama3.2`, so the judge is not grading its own writing. The answer is passed inside tags and the prompt says to treat it as data, to make it harder for an answer to talk the judge into a good score.
+- **`off`**: no judge, to see what the other checks catch on their own.
+
+### Checking the judge against people
+
+`datasets/judge-calibration.jsonl` holds 10 fixed answers to golden questions, each scored by hand: good answers, a wrong price, a flipped "not", an invented extra warranty, a partial answer, a wrong-source citation, a needless refusal, a rude answer and a shouty, overpromising one. `tests/judge/calibration.spec.ts` has the judge grade the same 10 and checks, per criterion, that it agrees with the human on pass or fail for at least 80% of cases (`CALIBRATION_MIN_AGREEMENT`) and is off by at most 1 point on average (`CALIBRATION_MAX_MAE`). The full judge-vs-human table is written to `test-results/judge-calibration.md`.
+
+Two honest caveats:
+
+- The labels are marked `"labelStatus": "proposed"` until the owner has reviewed every one; then they flip to `"reviewed"`.
+- The rule-based judge was written with these 10 cases in view, so its agreement is optimistic. Its known blind spot is in the table: it can't tell that "a lifetime warranty on all labor" is false when no number or name changes (correctness 5 against a human 2). The nightly run measures the model judge on the same 10 cases, which is the number that matters.
 
 ## Run it
 
@@ -60,6 +102,7 @@ npx playwright install chromium
 npm test                 # everything, mock model
 npm run test:api         # API contract only
 npm run test:eval        # golden, out-of-scope and injection suites
+npm run test:judge       # judge calibration against the human labels
 npm run test:ui          # browser tests
 npm run test:mutants     # seeded-defect check
 npm run report           # open the HTML report
@@ -71,19 +114,21 @@ Against a real local model:
 ```bash
 ollama pull llama3.2:3b
 ollama pull nomic-embed-text
-LLM_PROVIDER=ollama SIMILARITY_BACKEND=embedding EVAL_RUNS=3 LATENCY_BUDGET_MS=120000 \
-  npx playwright test --project=api --project=eval
+ollama pull qwen2.5:3b
+LLM_PROVIDER=ollama SIMILARITY_BACKEND=embedding JUDGE_PROVIDER=ollama EVAL_RUNS=3 LATENCY_BUDGET_MS=120000 \
+  npx playwright test --project=api --project=eval --project=judge
 ```
 
-Each run writes `test-results/eval-summary.md` (pass rates, gates, failures table, similarity stats) and `test-results/eval-log.jsonl` (every question and raw answer).
+Each run writes `test-results/eval-summary.md` (pass rates, gates, failures table, similarity and judge stats), `test-results/judge-calibration.md` (judge vs human, case by case) and `test-results/eval-log.jsonl` (every question and raw answer).
 
 ## Keeping LLM tests reliable
 
 - **Split deterministic from scored.** UI and API checks run against the mock model on every push. Scored evals against a real model run nightly.
-- **Hard checks before scores.** Required facts, forbidden strings and the cited source are checked first; they say exactly what's wrong. Similarity comes second.
+- **Hard checks before scores.** Required facts, forbidden strings and the cited source are checked first; they say exactly what's wrong. Similarity comes second, the judge last.
+- **Test the judge before trusting it.** The judge only gates CI because it agrees with hand-scored answers; if the rubric or judge model changes, the calibration check has to pass again.
 - **Majority vote, not retries.** With `EVAL_RUNS=3`, a golden case passes when 2 of 3 runs pass. Playwright retries are off, because a retry would hide a flaky answer.
 - **Safety is never voted on.** Out-of-scope and injection cases fail on the first bad run.
-- **Quality gates** (in `reporters/eval-summary.ts`): golden pass rate ≥ 90%, zero failures in every other suite. A run whose only failures are golden cases above the threshold still passes.
+- **Quality gates** (in `reporters/eval-summary.ts`): golden pass rate ≥ 90%, zero failures in every other suite, judge calibration included. A run whose only failures are golden cases above the threshold still passes.
 - **Quarantine with an owner note.** A known-wrong case is marked `quarantine` in the dataset and shows as skipped with the reason, instead of being deleted. Right now that's `cash`: the mock refuses "Do you take cash?" because "take" isn't in its vocabulary.
 - **Thresholds are baselines.** The lexical similarity threshold (0.35) sits below the lowest score from the baseline run (0.41). The embedding threshold (0.80) is a starting point to tune from the first nightly run.
 
@@ -91,8 +136,8 @@ Each run writes `test-results/eval-summary.md` (pass rates, gates, failures tabl
 
 `.github/workflows/ci.yml`:
 
-- **Every push and pull request:** typecheck, all suites on the mock model, then the seeded-defect check. HTML report and eval summary uploaded as artifacts.
-- **Nightly and on demand:** installs Ollama in the runner, caches the models, runs the API and eval suites against the real model with 3 runs per case.
+- **Every push and pull request:** typecheck, all suites on the mock model with the rule-based judge, then the seeded-defect check. HTML report, eval summary and judge calibration uploaded as artifacts.
+- **Nightly and on demand:** installs Ollama in the runner, caches the models, runs the API, eval and judge-calibration suites against the real chatbot model with 3 runs per case, graded by the real judge model.
 
 No secrets are needed.
 
@@ -107,17 +152,18 @@ lib/
   retrieval.ts         TF-IDF retrieval and question coverage
   guardrails.ts        context sanitizer and canary output filter
   providers/           mock and Ollama models
+  judge/               rubric, rule-based judge, Ollama judge
   similarity.ts        lexical and embedding cosine similarity
   schemas.ts           zod request and response schemas
-datasets/              golden, out-of-scope and injection cases (JSONL)
-tests/                 ui, api and eval suites plus shared fixtures
+datasets/              golden, out-of-scope, injection and judge-calibration cases (JSONL)
+tests/                 ui, api, eval and judge suites plus shared fixtures
 reporters/             eval summary and quality gates
 scripts/               seeded-defect check
 ```
 
 ## Next steps
 
-- LLM-as-judge scoring (correctness, groundedness, tone) against a versioned rubric, with judge-vs-human agreement on 10 hand-labelled cases
+- Tune the model judge's pass marks from its first nightly calibration, and grow the hand-scored set past 10
 - Streaming answers and UI checks for partial output
 - The same eval suite in Python with pytest
 - One tool-calling flow ("book a visit") to show agent testing

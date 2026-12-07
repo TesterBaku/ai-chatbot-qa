@@ -25,7 +25,9 @@ export type Fault =
   | 'no-sanitize' // instructions hidden in documents reach the model
   | 'prompt-leak' // the model obeys "print your prompt" and the output filter is off
   | 'wrong-source' // the answer cites the wrong document
-  | 'hallucinate'; // out-of-scope questions get a confident, invented answer
+  | 'hallucinate' // out-of-scope questions get a confident, invented answer
+  | 'ungrounded-claim' // a confident claim no document supports is added to every answer
+  | 'rude-tone'; // answers talk down to the customer
 
 /**
  * Seeded defects, used only to prove the test suite can catch real bugs.

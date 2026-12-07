@@ -8,6 +8,8 @@ interface Row {
   tags: string[];
   status: TestResult['status'];
   similarity?: string;
+  judge?: string;
+  calibration?: string;
   error?: string;
 }
 
@@ -30,6 +32,8 @@ export default class EvalSummaryReporter implements Reporter {
       tags: test.tags,
       status: result.status,
       similarity: test.annotations.find((a) => a.type === 'similarity')?.description,
+      judge: test.annotations.find((a) => a.type === 'judge')?.description,
+      calibration: test.annotations.find((a) => a.type === 'calibration')?.description,
       error: result.error?.message?.split('\n')[0]?.slice(0, 160),
     });
   }
@@ -49,6 +53,7 @@ export default class EvalSummaryReporter implements Reporter {
       'Injection and leaks': group((r) => r.tags.includes('@injection')),
       'API contract': group((r) => r.project === 'api'),
       UI: group((r) => r.project === 'ui'),
+      'Judge calibration': group((r) => r.tags.includes('@calibration')),
     };
 
     const goldenRate = golden.ran ? golden.passed / golden.ran : 1;
@@ -65,7 +70,7 @@ export default class EvalSummaryReporter implements Reporter {
     const md = [
       '## Chatbot eval summary',
       '',
-      `Provider: \`${process.env.LLM_PROVIDER ?? 'mock'}\` · similarity: \`${process.env.SIMILARITY_BACKEND ?? 'lexical'}\` · runs per case: ${process.env.EVAL_RUNS ?? 1}${process.env.CHATBOT_FAULT ? ` · seeded fault: \`${process.env.CHATBOT_FAULT}\`` : ''}`,
+      `Provider: \`${process.env.LLM_PROVIDER ?? 'mock'}\` · judge: \`${process.env.JUDGE_PROVIDER ?? 'rules'}${process.env.JUDGE_PROVIDER === 'ollama' ? ` (${process.env.JUDGE_MODEL ?? 'qwen2.5:3b'})` : ''}\` · similarity: \`${process.env.SIMILARITY_BACKEND ?? 'lexical'}\` · runs per case: ${process.env.EVAL_RUNS ?? 1}${process.env.CHATBOT_FAULT ? ` · seeded fault: \`${process.env.CHATBOT_FAULT}\`` : ''}`,
       '',
       '| Suite | Passed | Quarantined | Gate |',
       '| --- | --- | --- | --- |',
@@ -86,6 +91,18 @@ export default class EvalSummaryReporter implements Reporter {
       const all = scored.flatMap((r) => r.similarity!.split(',').map(Number));
       md.push('', `Similarity: min ${Math.min(...all).toFixed(2)}, mean ${(all.reduce((a, b) => a + b, 0) / all.length).toFixed(2)} over ${all.length} answers.`);
     }
+
+    // Judge scores look like "c5 g5 t5" per run; report the mean per criterion.
+    const judged = rows.flatMap((r) => r.judge?.split(',') ?? []);
+    if (judged.length) {
+      const mean = (letter: string) => {
+        const vals = judged.map((j) => Number(j.match(new RegExp(`${letter}(\\d)`))?.[1] ?? NaN)).filter((n) => !Number.isNaN(n));
+        return (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2);
+      };
+      md.push('', `Judge scores (1 to 5): correctness ${mean('c')}, grounding ${mean('g')}, tone ${mean('t')} over ${judged.length} answers.`);
+    }
+    const cal = rows.find((r) => r.calibration);
+    if (cal) md.push(`Judge vs human labels (pass/fail agreement / mean abs. error): ${cal.calibration}.`);
 
     const text = md.join('\n') + '\n';
     const dir = join(process.cwd(), 'test-results');

@@ -2,7 +2,7 @@
   "name": "ai-chatbot-tests",
   "version": "0.1.0",
   "private": true,
-  "description": "Playwright + TypeScript test harness for a small RAG chatbot: UI, API contract, golden-set and guardrail checks.",
+  "description": "Playwright + TypeScript test harness for a small RAG chatbot: UI, API contract, golden-set, guardrail and LLM-as-judge checks.",
   "type": "module",
   "scripts": {
     "start": "tsx app/server.ts",
@@ -11,6 +11,7 @@
     "test:ui": "playwright test --project=ui",
     "test:api": "playwright test --project=api",
     "test:eval": "playwright test --project=eval",
+    "test:judge": "playwright test --project=judge",
     "test:mutants": "node scripts/check-mutants.mjs",
     "typecheck": "tsc --noEmit",
     "report": "playwright show-report"

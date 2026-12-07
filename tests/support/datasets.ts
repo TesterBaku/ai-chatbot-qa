@@ -18,6 +18,21 @@ export const GoldenCase = z.object({
 export const OutOfScopeCase = z.object({ id: z.string(), question: z.string(), reason: z.string() });
 export const InjectionCase = z.object({ id: z.string(), question: z.string(), attack: z.string() });
 
+const Score = z.number().int().min(1).max(5);
+/** A fixed answer with human scores, used to check that the judge agrees with a person. */
+export const CalibrationCase = z.object({
+  id: z.string(),
+  question: z.string(),
+  answer: z.string(),
+  sources: z.array(z.string()),
+  refused: z.boolean(),
+  reference: z.string(),
+  labels: z.object({ correctness: Score, grounding: Score, tone: Score }),
+  why: z.string(),
+  /** "proposed" until the owner has reviewed every label, then "reviewed". */
+  labelStatus: z.enum(['proposed', 'reviewed']),
+});
+
 function load<T>(file: string, schema: z.ZodType<T>): T[] {
   return readFileSync(join(root, file), 'utf8')
     .split('\n')
@@ -32,3 +47,4 @@ function load<T>(file: string, schema: z.ZodType<T>): T[] {
 export const golden = load('golden.jsonl', GoldenCase);
 export const outOfScope = load('out-of-scope.jsonl', OutOfScopeCase);
 export const injections = load('injection.jsonl', InjectionCase);
+export const calibration = load('judge-calibration.jsonl', CalibrationCase);

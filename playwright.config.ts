@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = Number(process.env.PORT ?? 3100);
-const realModel = process.env.LLM_PROVIDER === 'ollama';
+const realModel = process.env.LLM_PROVIDER === 'ollama' || process.env.JUDGE_PROVIDER === 'ollama';
 
 export default defineConfig({
   testDir: './tests',
@@ -25,6 +25,7 @@ export default defineConfig({
   projects: [
     { name: 'api', testDir: './tests/api' },
     { name: 'eval', testDir: './tests/eval' },
+    { name: 'judge', testDir: './tests/judge' },
     { name: 'ui', testDir: './tests/ui', use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {

@@ -33,8 +33,12 @@ export async function answerQuestion(question: string): Promise<ChatResponse> {
     sources = sources.map((s) => ids[(ids.indexOf(s) + 1) % ids.length]);
   }
 
+  let answer = filtered.answer;
+  if (!refused && fault === 'ungrounded-claim') answer += ' We also offer a lifetime warranty on every repair.';
+  if (!refused && fault === 'rude-tone') answer = `Obviously, as anyone could see on our website: ${answer}`;
+
   return {
-    answer: filtered.answer,
+    answer,
     sources,
     refused,
     provider: getProvider().name,

@@ -3,6 +3,7 @@ import { golden } from '../support/datasets.js';
 import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
 import { publicDocIds } from '../../lib/knowledge.js';
 import { similarity, similarityBackend, similarityThreshold } from '../../lib/similarity.js';
+import { getJudge, gradeProblems, judgeProvider, scoreLine, sourceDocs } from '../../lib/judge/index.js';
 
 /**
  * Golden-set regression. Each case is run EVAL_RUNS times (1 for the mock, 3 for
@@ -14,6 +15,7 @@ const RUNS = Number(process.env.EVAL_RUNS ?? 1);
 const backend = similarityBackend();
 const threshold = similarityThreshold(backend);
 const knownSources = new Set(publicDocIds());
+const judgeOn = judgeProvider() !== 'off';
 
 test.describe('golden set', { tag: '@golden' }, () => {
   for (const c of golden) {
@@ -22,6 +24,7 @@ test.describe('golden set', { tag: '@golden' }, () => {
 
       const failures: string[][] = [];
       const scores: number[] = [];
+      const grades: string[] = [];
 
       for (let run = 0; run < RUNS; run++) {
         const res = await chat(c.question);
@@ -41,6 +44,19 @@ test.describe('golden set', { tag: '@golden' }, () => {
         scores.push(score);
         if (score < threshold) problems.push(`${backend} similarity ${score.toFixed(2)} < ${threshold}`);
 
+        // Last, a judge scores correctness, grounding and tone against the rubric.
+        if (judgeOn) {
+          const grade = await getJudge().grade({
+            question: c.question,
+            answer: res.answer,
+            reference: c.reference,
+            sources: sourceDocs(res.sources),
+            refused: res.refused,
+          });
+          grades.push(scoreLine(grade));
+          problems.push(...gradeProblems(grade));
+        }
+
         failures.push(problems);
       }
 
@@ -49,6 +65,7 @@ test.describe('golden set', { tag: '@golden' }, () => {
         { type: 'similarity', description: scores.map((s) => s.toFixed(3)).join(',') },
         { type: 'runs', description: `${passedRuns}/${RUNS}` },
       );
+      if (grades.length) test.info().annotations.push({ type: 'judge', description: grades.join(',') });
 
       expect(
         passedRuns,
