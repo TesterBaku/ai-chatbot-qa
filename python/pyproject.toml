@@ -1,0 +1,17 @@
+[project]
+name = "chatbot-qa"
+version = "0.1.0"
+description = "The ai-chatbot-qa eval checks in Python with pytest: API contract, golden set, guardrails and a rule-based judge."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "api: API contract checks against POST /api/chat",
+    "golden: golden-set questions, gated on pass rate rather than zero failures",
+    "out_of_scope: questions the bot must refuse",
+    "injection: prompt injection and data-leak attempts",
+    "calibration: the rule-based judge against the human-scored answers",
+    "parity: the Python port gives the same results as the TypeScript code",
+]

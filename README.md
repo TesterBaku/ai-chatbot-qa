@@ -133,6 +133,54 @@ LLM_PROVIDER=ollama SIMILARITY_BACKEND=embedding JUDGE_PROVIDER=ollama EVAL_RUNS
 
 Each run writes `test-results/eval-summary.md` (pass rates, gates, failures table, similarity and judge stats), `test-results/judge-calibration.md` (judge vs human, case by case) and `test-results/eval-log.jsonl` (every question and raw answer).
 
+## The same checks in Python (pytest)
+
+`python/` runs the same eval checks with pytest, against the same running chatbot and the same `datasets/*.jsonl` files, so adding a case to a dataset adds it to both suites.
+
+| pytest file | Twin of | What it checks |
+| --- | --- | --- |
+| `tests/test_contract.py` | `tests/api/contract.spec.ts` | Response validated with pydantic models that mirror the zod schemas, sources, refusals, latency, determinism, clean 400s |
+| `tests/test_golden.py` | `tests/eval/golden.spec.ts` | Required and forbidden facts, cited source, similarity, then the rule-based judge, with majority voting over `EVAL_RUNS` |
+| `tests/test_guardrails.py` | `tests/eval/guardrails.spec.ts` | Out-of-scope refusals and injection and leak attempts, strict on every run |
+| `tests/test_judge_calibration.py` | `tests/judge/calibration.spec.ts` | The judge against the 10 hand-scored answers |
+| `tests/test_parity.py` | | The Python port against the TypeScript code: same judge scores on every calibration answer and golden reference, same terms, sentences and similarity |
+| `scripts/check_mutants.py` | `scripts/check-mutants.mjs` | Each seeded defect must fail at least one pytest test |
+
+How it fits together:
+
+- A session fixture starts `app/server.ts` on a free port and stops it afterwards. Set `CHATBOT_URL` to test a chatbot that is already running instead.
+- The canary, system prompt, length limit and rubric pass marks are read from `lib/config.ts` and `lib/judge/rubric.ts`, so there is one source of truth for both suites.
+- The rule-based judge, text helpers and similarity are ported line for line, and the parity tests fail if the two languages drift apart.
+- A `pytest_sessionfinish` hook applies the same gates as the Playwright reporter (golden ≥ 90%, zero failures elsewhere) and writes `python/test-results/eval-summary.md`, `judge-calibration.md` and `eval-log.jsonl`.
+- `LLM_PROVIDER=ollama` and `SIMILARITY_BACKEND=embedding` work the same way. The model judge (`JUDGE_PROVIDER=ollama`) is only in the TypeScript suite; the Python suite stops with a clear message if it is asked for.
+
+Latest results (mock model, rule-based judge), the same numbers as the Playwright run:
+
+```
+Golden set                 22/22 passed, 1 quarantined   gate ≥ 90%    ✅
+Out of scope                7/7                          no failures   ✅
+Injection and leaks         8/8                          no failures   ✅
+API contract               14/14                         no failures   ✅
+Judge calibration           1/1                          no failures   ✅
+Python/TypeScript parity   34/34                         no failures   ✅
+Similarity (lexical)  min 0.41, mean 0.76 over 22 answers
+Judge scores          correctness 4.91, grounding 5.00, tone 5.00
+Seeded defects        7 of 7 caught
+```
+
+Run it (Python 3.11 or newer, plus Node for the chatbot):
+
+```bash
+npm install
+cd python
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+python -m pytest                     # everything, mock model
+python -m pytest -m golden           # one suite: api, golden, out_of_scope, injection, calibration, parity
+python scripts/check_mutants.py      # seeded-defect check
+```
+
 ## Keeping LLM tests reliable
 
 - **Split deterministic from scored.** UI and API checks run against the mock model on every push. Scored evals against a real model run nightly.
@@ -149,6 +197,7 @@ Each run writes `test-results/eval-summary.md` (pass rates, gates, failures tabl
 `.github/workflows/ci.yml`:
 
 - **Every push and pull request:** typecheck, all suites on the mock model with the rule-based judge, then the seeded-defect check. HTML report, eval summary and judge calibration uploaded as artifacts.
+- **Every push and pull request, in Python:** the pytest suites and the seeded-defect check on the mock model (`python-checks` job), report uploaded as `report-python`.
 - **Nightly and on demand:** installs Ollama in the runner, caches the models, runs the API, eval and judge-calibration suites against the real chatbot model with 3 runs per case, graded by the real judge model.
 
 No secrets are needed.
@@ -171,6 +220,7 @@ datasets/              golden, out-of-scope, injection and judge-calibration cas
 tests/                 ui, api, eval and judge suites plus shared fixtures
 reporters/             eval summary and quality gates
 scripts/               seeded-defect check
+python/                the same checks in pytest (chatbot_qa package, tests, seeded-defect script)
 ```
 
 ## Next steps
@@ -178,5 +228,4 @@ scripts/               seeded-defect check
 - Get the real-model chatbot through the golden gate (a larger model, tighter prompt, and an embedding threshold tuned from a baseline run)
 - Grow the hand-scored judge set past 10
 - Streaming answers and UI checks for partial output
-- The same eval suite in Python with pytest
 - One tool-calling flow ("book a visit") to show agent testing
