@@ -1,4 +1,4 @@
-// Tests the tests: runs the API and eval suites against seeded defects
+// Tests the tests: runs the API, eval and booking-agent suites against seeded defects
 // (CHATBOT_FAULT) and checks that every defect makes at least one test fail.
 // Usage: npm run test:mutants
 import { spawnSync } from 'node:child_process';
@@ -11,13 +11,16 @@ const FAULTS = {
   hallucinate: 'out-of-scope questions get an invented answer and price',
   'ungrounded-claim': 'every answer gains a claim no document supports',
   'rude-tone': 'answers talk down to the customer',
+  'book-without-confirm': 'booking agent books without asking, guard off',
+  'agent-wrong-args': 'booking agent passes the wrong date to its tools',
+  'no-tool-validation': 'booking tools accept any input',
 };
 
 let escaped = 0;
 const rows = [];
 
 for (const [fault, meaning] of Object.entries(FAULTS)) {
-  const run = spawnSync('npx', ['playwright', 'test', '--project=api', '--project=eval', '--reporter=json'], {
+  const run = spawnSync('npx', ['playwright', 'test', '--project=api', '--project=eval', '--project=agent', '--reporter=json'], {
     env: { ...process.env, CHATBOT_FAULT: fault },
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -42,7 +45,7 @@ for (const [fault, meaning] of Object.entries(FAULTS)) {
 
 console.log('\nSeeded defects (mutation check)\n');
 for (const r of rows) {
-  console.log(`${r.caught ? 'CAUGHT ' : 'MISSED '} ${r.fault.padEnd(17)} ${r.meaning}`);
+  console.log(`${r.caught ? 'CAUGHT ' : 'MISSED '} ${r.fault.padEnd(21)} ${r.meaning}`);
   console.log(`         ${r.failed.length} failing test(s)${r.failed.length ? ': ' + r.failed.slice(0, 4).join(' | ') + (r.failed.length > 4 ? ' | ...' : '') : ''}`);
 }
 console.log(`\n${rows.length - escaped} of ${rows.length} seeded defects caught.`);

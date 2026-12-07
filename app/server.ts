@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { answerQuestion } from '../lib/chat.js';
 import { activeFault, providerName } from '../lib/config.js';
 import { ChatRequestSchema } from '../lib/schemas.js';
+import { registerBookingRoutes } from './booking-routes.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -28,6 +29,8 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     res.status(503).json({ error: 'The assistant is unavailable right now. Please try again in a minute.' });
   }
 });
+
+registerBookingRoutes(app);
 
 // Malformed JSON and other request errors get a clean 400, never a stack trace.
 app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {

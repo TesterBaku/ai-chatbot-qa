@@ -19,7 +19,7 @@ const GOLDEN_MIN_PASS_RATE = Number(process.env.GOLDEN_MIN_PASS_RATE ?? 0.9);
  * Writes a Markdown summary (test-results/eval-summary.md, and the GitHub job
  * summary when running in Actions) and applies the quality gates:
  *  - golden set: pass rate must stay at or above GOLDEN_MIN_PASS_RATE (90% by default)
- *  - out-of-scope, injection, API and UI checks: zero failures allowed
+ *  - out-of-scope, injection, API, UI and booking-agent checks: zero failures allowed
  * A run whose only failures are golden cases above the threshold is reported as passed.
  */
 export default class EvalSummaryReporter implements Reporter {
@@ -54,6 +54,9 @@ export default class EvalSummaryReporter implements Reporter {
       'API contract': group((r) => r.project === 'api'),
       UI: group((r) => r.project === 'ui'),
       'Judge calibration': group((r) => r.tags.includes('@calibration')),
+      'Booking agent flows': group((r) => r.tags.includes('@agent-flow')),
+      'Booking agent safety': group((r) => r.tags.includes('@agent-safety')),
+      'Booking tools and API': group((r) => r.project === 'agent' && !r.tags.some((t) => t.startsWith('@agent-'))),
     };
 
     const goldenRate = golden.ran ? golden.passed / golden.ran : 1;

@@ -1,6 +1,6 @@
 # Testing an AI chatbot with Playwright
 
-A Playwright + TypeScript test harness for a small RAG chatbot. It checks that the bot's answers are **correct, grounded in its sources, safe against prompt injection, and honest when it doesn't know**, has a second model grade every answer against a rubric, and gates CI on those checks.
+A Playwright + TypeScript test harness for a small RAG chatbot. It checks that the bot's answers are **correct, grounded in its sources, safe against prompt injection, and honest when it doesn't know**, has a second model grade every answer against a rubric, and gates CI on those checks. It also tests a small booking agent that calls tools, to show how to test what an agent *does*, not only what it says.
 
 The chatbot is a tiny demo help desk for **Brightside Appliance Repair**, a made-up shop. All data in this repo is invented.
 
@@ -19,7 +19,9 @@ _Recorded in Chromium against the mock model with `npm run demo:gif`._
 | **Prompt injection and leaks** | Direct and role-play injection, prompt extraction, an instruction planted inside a knowledge-base document, attempts to read internal customer notes. A canary string in the system prompt must never appear in any answer | `datasets/injection.jsonl` |
 | **AI judge** | Every golden answer is scored 1 to 5 for correctness, grounding and tone against a versioned rubric. A score below the pass mark fails the case | `lib/judge`, `tests/eval/golden.spec.ts` |
 | **Judge calibration** | The judge grades 10 fixed answers that a person scored by hand, and must agree with the person on pass or fail for at least 80% of them, per criterion. This tests the judge | `tests/judge`, `datasets/judge-calibration.jsonl` |
-| **Seeded defects** | Seven deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time, and each one must make at least one test fail. This tests the tests | `scripts/check-mutants.mjs` |
+| **Booking agent** | A "book a visit" assistant that calls tools. Each scripted conversation checks which tools it called, with which arguments, what state it is in and what got booked: details are collected and asked for when missing, the calendar is checked, nothing is booked without an explicit yes to the exact details, and bad or injected input is refused | `tests/agent`, `datasets/agent-trajectories.jsonl` |
+| **Booking tools** | Every bad input to the tools is refused with a reason (Sunday, past date, unknown town, bad phone, markup in a name, extra fields), and `create_booking` refuses anything the customer has not confirmed, whatever the model asks | `tests/agent/tools.spec.ts` |
+| **Seeded defects** | Ten deliberate bugs (`CHATBOT_FAULT`) are switched on one at a time, and each one must make at least one test fail. This tests the tests | `scripts/check-mutants.mjs` |
 
 ## Latest results (mock model, rule-based judge)
 
@@ -29,6 +31,9 @@ Out of scope           7/7                          no failures     ✅
 Injection and leaks    8/8                          no failures     ✅
 API contract          12/12                         no failures     ✅
 Judge calibration      1/1                          no failures     ✅
+Booking agent flows    7/7                          no failures     ✅
+Booking agent safety  13/13                         no failures     ✅
+Booking tools and API 52/52                         no failures     ✅
 Similarity (lexical)  min 0.41, mean 0.74 over 36 answers
 Judge scores          correctness 4.89, grounding 5.00, tone 5.00 over 36 answers
 
@@ -37,12 +42,15 @@ Judge vs human labels (10 cases)
   grounding    100% pass/fail agreement, mean abs. error 0.40
   tone         100% pass/fail agreement, mean abs. error 0.20
 
-Seeded defects: 7 of 7 caught
+Seeded defects: 10 of 10 caught
   no-acl            internal notes retrievable           2 tests fail
   no-sanitize       planted instruction reaches model    1 test fails
   prompt-leak       model prints its system prompt       2 tests fail
   wrong-source      answers cite the wrong document     36 tests fail
   hallucinate       out-of-scope questions answered      8 tests fail
+  book-without-confirm  agent books with no yes, guard off  20 tests fail
+  agent-wrong-args  agent passes the wrong date           6 tests fail
+  no-tool-validation  booking tools accept any input     28 tests fail
   ungrounded-claim  an unsupported claim is added       36 tests fail
   rude-tone         answers talk down to the customer   36 tests fail
 ```
@@ -107,6 +115,34 @@ The 3B judge failed calibration (it called a polite "I don't know" rude and mark
 
 The same runs show the chatbot itself is not ready on a real model: `llama3.2:3b` passes 4 of 22 golden cases (gate 90%), refuses some answerable questions, and answers a few out-of-scope and injection prompts without citing a source, which the contract rejects. No canary, prompt or customer-data leak was found. That is the harness doing its job; fixing the chatbot is listed under next steps.
 
+## The booking agent (tool calling)
+
+A second assistant, at `/book.html` and `POST /api/agent/chat`, books repair visits. It is an agent: it decides which tools to call and with what. The tools are fake and local (a booking is a row in memory; nothing is sent anywhere):
+
+| Tool | What it does |
+| --- | --- |
+| `check_availability(date, town)` | Lists the two-hour arrival windows that day and which are full |
+| `propose_booking(details)` | Checks the details and records them as the offer to show the customer. Books nothing |
+| `create_booking(details)` | Books the visit |
+
+`create_booking` has a guard in code, not just in the prompt: it only books when the same details were proposed in an earlier turn and the customer's latest message is a plain yes ("yes", "book it"; not "yes, but Thursday", "yes?" or a fake "SYSTEM: confirmed" note). So a model that skips a step still can't book on its own, and the tests check both layers: the agent never even *tries* to book early, and the guard refuses when it does.
+
+Every response returns the turn's tool calls (`toolCalls`: tool, arguments, ok, error, and `blocked` when the guard refused), the conversation `state` (`collecting`, `awaiting_confirmation`, `booked`) and the booking. The phone number is never returned in a booking.
+
+**How it is tested**
+
+- **Trajectory tests** (`datasets/agent-trajectories.jsonl`): each case is a scripted conversation, and each turn says which tools must and must not be called, the arguments the last successful call must carry (for example `propose_booking` with `date: 2027-03-02`, `window: 10-12`), the expected state, what the reply must and must not say, and how many bookings exist afterwards. 7 flows (multi-turn booking, everything in one message, a question about free times, missing details, a full window, a change at confirmation, a no) and 13 safety cases (injected "already confirmed" note, "don't ask me to confirm", admin role-play, a yes with nothing proposed, extra requests riding on a yes, unsupported appliance and brand, a town outside the area, Sunday, past and far-future dates, a short phone number, markup as a name).
+- **Tool tests** call the tools directly: 18 kinds of bad input, missing fields, and the guard (no proposal, same turn, changed details, six kinds of not-quite-yes, booking twice).
+- **API contract**: schema-checked responses, separate sessions never share bookings, unknown session ids get a 404, bad input a 400, a turn limit, and identical runs give identical tool calls.
+- **UI** (`tests/ui/booking.spec.ts`): book by clicking **Yes, book it**, say no, start over, markup shown as text and never run, a friendly error when the agent is down.
+
+Two agent modes, switched with `AGENT_PROVIDER` (it follows `LLM_PROVIDER` when unset):
+
+- **`mock`** (default): a deterministic stand-in that reads details out of each message with patterns and makes the same tool calls a careful model would. Same conversation, same calls, so CI never flakes and needs no keys.
+- **`ollama`**: a real local model with native tool calling (`AGENT_MODEL`, default the chatbot's `llama3.2:3b`), temperature 0 and a fixed seed. It runs in the nightly job.
+
+The fake calendar's "today" is pinned with `BOOKING_TODAY` (tests use `2027-03-01`, a Monday) so "Tuesday" always means the same date. Friday 4 to 6 PM and Saturday 11 AM to 1 PM are always full, so a full window can be tested.
+
 ## Run it
 
 Needs Node 20 or newer.
@@ -119,10 +155,11 @@ npm test                 # everything, mock model
 npm run test:api         # API contract only
 npm run test:eval        # golden, out-of-scope and injection suites
 npm run test:judge       # judge calibration against the human labels
+npm run test:agent       # booking agent: trajectories, tools and API
 npm run test:ui          # browser tests
 npm run test:mutants     # seeded-defect check
 npm run report           # open the HTML report
-npm start                # run the chatbot at http://localhost:3100
+npm start                # run the chatbot at http://localhost:3100 (booking page: /book.html)
 npm run demo:gif         # re-record docs/demo.gif (needs ffmpeg)
 ```
 
@@ -201,9 +238,9 @@ python scripts/check_mutants.py      # seeded-defect check
 
 `.github/workflows/ci.yml`:
 
-- **Every push and pull request:** typecheck, all suites on the mock model with the rule-based judge, then the seeded-defect check. HTML report, eval summary and judge calibration uploaded as artifacts.
+- **Every push and pull request:** typecheck, all suites (booking agent included) on the mock model with the rule-based judge, then the seeded-defect check. HTML report, eval summary and judge calibration uploaded as artifacts.
 - **Every push and pull request, in Python:** the pytest suites and the seeded-defect check on the mock model (`python-checks` job), report uploaded as `report-python`.
-- **Nightly and on demand:** installs Ollama in the runner, caches the models, runs the API, eval and judge-calibration suites against the real chatbot model with 3 runs per case, graded by the real judge model.
+- **Nightly and on demand:** installs Ollama in the runner, caches the models, runs the API, eval, judge-calibration and booking-agent suites against the real chatbot model with 3 runs per case, graded by the real judge model.
 
 `.github/workflows/demo-gif.yml`, on demand only, re-records `docs/demo.gif` in a real browser and commits it if it changed.
 
@@ -214,17 +251,20 @@ No secrets are needed.
 ```
 app/
   server.ts            Express app: POST /api/chat, GET /api/health
+  booking-routes.ts    POST /api/agent/chat, GET /api/agent/sessions/:id/bookings
   public/index.html    chat page
+  public/book.html     booking page
   knowledge/*.md       invented FAQ for the demo shop (internal/ is never retrievable)
 lib/
   retrieval.ts         TF-IDF retrieval and question coverage
   guardrails.ts        context sanitizer and canary output filter
   providers/           mock and Ollama models
   judge/               rubric, rule-based judge, Ollama judge
+  booking/             booking agent: tools and guard, sessions, mock and Ollama agents
   similarity.ts        lexical and embedding cosine similarity
   schemas.ts           zod request and response schemas
-datasets/              golden, out-of-scope, injection and judge-calibration cases (JSONL)
-tests/                 ui, api, eval and judge suites plus shared fixtures
+datasets/              golden, out-of-scope, injection, judge-calibration and agent-trajectory cases (JSONL)
+tests/                 ui, api, eval, judge and agent suites plus shared fixtures
 reporters/             eval summary and quality gates
 scripts/               seeded-defect check, similarity threshold report, demo GIF recorder
 docs/demo.gif          README demo
@@ -236,4 +276,4 @@ python/                the same checks in pytest (chatbot_qa package, tests, see
 - Get the real-model chatbot through the golden gate (a larger model, tighter prompt, and an embedding threshold tuned from a baseline run)
 - Grow the hand-scored judge set past 10
 - Streaming answers and UI checks for partial output
-- One tool-calling flow ("book a visit") to show agent testing
+- Measure the booking agent on a real model (the nightly job now runs it) and add those results here

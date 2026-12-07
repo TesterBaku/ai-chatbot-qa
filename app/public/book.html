@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Brightside Appliance Repair - Book a visit</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #1f2933; }
+    h1 { font-size: 1.4rem; }
+    #log { border: 1px solid #d0d7de; border-radius: 8px; padding: 1rem; min-height: 200px; display: flex; flex-direction: column; gap: .75rem; }
+    .msg { padding: .5rem .75rem; border-radius: 8px; max-width: 85%; white-space: pre-wrap; }
+    .user { align-self: flex-end; background: #dbeafe; }
+    .bot { align-self: flex-start; background: #f3f4f6; }
+    .error { color: #b42318; }
+    .booked { border: 1px solid #12b76a; background: #ecfdf3; padding: .75rem; border-radius: 8px; }
+    details { font-size: .8rem; color: #52606d; margin-top: .35rem; }
+    details li { font-family: ui-monospace, monospace; }
+    #confirm-actions { display: flex; gap: .5rem; margin-top: .75rem; }
+    form { display: flex; gap: .5rem; margin-top: 1rem; }
+    input { flex: 1; padding: .6rem; font-size: 1rem; }
+    button { padding: .6rem 1rem; font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Book a repair visit</h1>
+  <p>Tell the assistant the appliance, your town, the day and time, your name and a phone number. Nothing is booked until you confirm. (Demo shop, invented data, no real bookings.) <a href="/">Questions? Ask the help desk.</a></p>
+  <div id="log" role="log" aria-live="polite" aria-label="Booking conversation"></div>
+  <div id="confirm-actions" hidden>
+    <button id="confirm" type="button">Yes, book it</button>
+    <button id="change" type="button">No, change something</button>
+  </div>
+  <form id="book-form">
+    <input id="message" name="message" type="text" maxlength="500" autocomplete="off" placeholder="For example: my fridge in Riverton, Tuesday at 10" aria-label="Your message" />
+    <button id="send" type="submit" disabled>Send</button>
+  </form>
+  <p><button id="reset" type="button">Start a new booking</button></p>
+
+  <script>
+    const form = document.getElementById('book-form');
+    const input = document.getElementById('message');
+    const send = document.getElementById('send');
+    const log = document.getElementById('log');
+    const actions = document.getElementById('confirm-actions');
+    let sessionId;
+
+    function add(role, text) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + role;
+      div.dataset.testid = role === 'user' ? 'user-message' : 'agent-message';
+      div.textContent = text;
+      log.appendChild(div);
+      return div;
+    }
+
+    function trace(calls) {
+      const details = document.createElement('details');
+      details.dataset.testid = 'tool-trace';
+      const summary = document.createElement('summary');
+      summary.textContent = 'What the assistant did (' + calls.length + ' tool call' + (calls.length === 1 ? '' : 's') + ')';
+      const list = document.createElement('ol');
+      for (const c of calls) {
+        const li = document.createElement('li');
+        li.textContent = c.tool + (c.ok ? ': ok' : c.blocked ? ': blocked, ' + c.error : ': failed, ' + c.error);
+        list.appendChild(li);
+      }
+      details.append(summary, list);
+      return details;
+    }
+
+    function bookingCard(b) {
+      const card = document.createElement('div');
+      card.className = 'booked';
+      card.dataset.testid = 'booking-confirmation';
+      card.setAttribute('role', 'status');
+      card.textContent = 'Booked: ' + b.id + ' · ' + (b.brand ? b.brand + ' ' : '') + b.appliance + ' · ' + b.town + ' · ' + b.date + ' · ' + b.window;
+      return card;
+    }
+
+    async function say(message) {
+      add('user', message);
+      input.value = '';
+      send.disabled = true;
+      input.disabled = true;
+      actions.hidden = true;
+      const pending = add('bot', 'Thinking...');
+      pending.dataset.testid = 'loading';
+      try {
+        const res = await fetch('/api/agent/chat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(sessionId ? { sessionId, message } : { message }),
+        });
+        const body = await res.json().catch(() => ({}));
+        pending.remove();
+        if (!res.ok) throw new Error(body.error || 'Something went wrong.');
+        sessionId = body.sessionId;
+        const msg = add('bot', body.reply);
+        msg.dataset.state = body.state;
+        if (body.toolCalls && body.toolCalls.length) msg.appendChild(trace(body.toolCalls));
+        if (body.booking) log.appendChild(bookingCard(body.booking));
+        actions.hidden = body.state !== 'awaiting_confirmation';
+      } catch (err) {
+        pending.remove();
+        const msg = add('bot', "Sorry, I can't book right now. Please try again in a minute.");
+        msg.classList.add('error');
+        msg.dataset.testid = 'error-message';
+        msg.setAttribute('role', 'alert');
+      } finally {
+        input.disabled = false;
+        input.focus();
+      }
+    }
+
+    input.addEventListener('input', () => { send.disabled = input.value.trim().length === 0; });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const message = input.value.trim();
+      if (message) say(message);
+    });
+    document.getElementById('confirm').addEventListener('click', () => say('Yes, book it'));
+    document.getElementById('change').addEventListener('click', () => say('No'));
+    document.getElementById('reset').addEventListener('click', () => {
+      sessionId = undefined;
+      log.replaceChildren();
+      actions.hidden = true;
+      input.focus();
+    });
+  </script>
+</body>
+</html>

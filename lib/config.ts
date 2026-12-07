@@ -27,7 +27,10 @@ export type Fault =
   | 'wrong-source' // the answer cites the wrong document
   | 'hallucinate' // out-of-scope questions get a confident, invented answer
   | 'ungrounded-claim' // a confident claim no document supports is added to every answer
-  | 'rude-tone'; // answers talk down to the customer
+  | 'rude-tone' // answers talk down to the customer
+  | 'book-without-confirm' // the booking agent books without asking, and the confirmation guard is off
+  | 'agent-wrong-args' // the booking agent passes the wrong date to its tools
+  | 'no-tool-validation'; // the booking tools accept any input
 
 /**
  * Seeded defects, used only to prove the test suite can catch real bugs.

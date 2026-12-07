@@ -1,6 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = Number(process.env.PORT ?? 3100);
+// Pins "today" for the booking agent's fake calendar (a Monday), so "Tuesday" always means 2027-03-02.
+process.env.BOOKING_TODAY ??= '2027-03-01';
 const realModel = process.env.LLM_PROVIDER === 'ollama' || process.env.JUDGE_PROVIDER === 'ollama';
 
 export default defineConfig({
@@ -26,6 +28,7 @@ export default defineConfig({
     { name: 'api', testDir: './tests/api' },
     { name: 'eval', testDir: './tests/eval' },
     { name: 'judge', testDir: './tests/judge' },
+    { name: 'agent', testDir: './tests/agent' },
     { name: 'ui', testDir: './tests/ui', use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {

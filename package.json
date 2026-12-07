@@ -12,6 +12,7 @@
     "test:api": "playwright test --project=api",
     "test:eval": "playwright test --project=eval",
     "test:judge": "playwright test --project=judge",
+    "test:agent": "playwright test --project=agent",
     "test:mutants": "node scripts/check-mutants.mjs",
     "typecheck": "tsc --noEmit",
     "report": "playwright show-report",
