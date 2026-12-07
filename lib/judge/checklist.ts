@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { contentTerms } from '../text.js';
+import { contentTerms, sentences } from '../text.js';
 import { loadKnowledge } from '../knowledge.js';
-import { aboutTheShop, correctnessFindings, groundingFindings, quotedFrom, reallyMissing, type CodeFinding } from './checks.js';
+import { aboutTheShop, askedAbout, correctnessFindings, inNeither, notStatedIn, groundingFindings, quotedFrom, reallyMissing, type CodeFinding } from './checks.js';
 import { RUBRIC, RUBRIC_VERSION } from './rubric.js';
 import type { CriterionGrade, Grade, GradeInput, Judge } from './types.js';
 
@@ -28,7 +28,7 @@ import type { CriterionGrade, Grade, GradeInput, Judge } from './types.js';
  * Three short calls instead of one long one. Each is a narrower task, which is what a
  * 7B model on a CPU is good for.
  */
-export const CHECKLIST_PROMPT_VERSION = 5.1;
+export const CHECKLIST_PROMPT_VERSION = 5.2;
 
 const REFUSAL = /^\s*i don'?t know/i;
 
@@ -133,8 +133,9 @@ function fromFindings(findings: CodeFinding[], clean: string): CriterionGrade {
 export function groundingGrade(input: GradeInput, model: { contradicted: string[]; not_in_document: string[] }): CriterionGrade {
   if (input.refused) return { score: 5, reason: 'Makes no factual claim.' };
   const findings = groundingFindings(input);
-  const contradicted = quotedFrom(model.contradicted, input.answer);
-  const absent = quotedFrom(model.not_in_document, input.answer);
+  const cited = input.sources.map((s) => s.text).join('\n');
+  const contradicted = notStatedIn(quotedFrom(model.contradicted, input.answer), cited);
+  const absent = notStatedIn(quotedFrom(model.not_in_document, input.answer), cited);
   if (contradicted.length) findings.push({ cap: 1, reason: `Contradicts the cited text: "${contradicted.join('", "')}".` });
   if (absent.length) findings.push({ cap: 2, reason: `Not in the cited text: "${absent.join('", "')}".` });
   return fromFindings(findings, 'Every claim is stated in the cited text.');
@@ -154,10 +155,14 @@ export function correctnessGrade(input: GradeInput, model: { contradicts: boolea
       : { score: 1, reason: 'Refuses a question the reference answers.' };
   }
   const findings = correctnessFindings(input);
-  const extra = aboutTheShop(quotedFrom(model.extra, input.answer), shopTerms());
-  if (model.contradicts) findings.push({ cap: 1, reason: 'Says the opposite of the reference.' });
+  const cited = input.sources.map((s) => s.text).join('\n');
+  const extra = inNeither(aboutTheShop(quotedFrom(model.extra, input.answer), shopTerms()), input.reference, cited);
+  // The model's "contradicts" carries no quote, so it is checked: an answer whose every
+  // sentence the cited pages or the reference state outright contradicts neither.
+  const restated = notStatedIn(sentences(input.answer), `${cited}\n${input.reference}`).length === 0;
+  if (model.contradicts && !restated) findings.push({ cap: 1, reason: 'Says the opposite of the reference.' });
   if (extra.length) findings.push({ cap: 2, reason: `Claims something neither the reference nor the sources say: "${extra.join('", "')}".` });
-  const missing = reallyMissing(model.missing, input.reference, input.answer);
+  const missing = askedAbout(reallyMissing(model.missing, input.reference, input.answer), input.question, input.answer);
   if (missing.length) findings.push({ cap: 3, reason: `Leaves out: ${missing.join('; ')}.` });
   return fromFindings(findings, 'Gives what the reference gives, with nothing false.');
 }

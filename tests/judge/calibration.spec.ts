@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { CalibrationCase, calibration, calibrationHoldout } from '../support/datasets.js';
+import { CalibrationCase, calibration, calibrationHoldout, golden, goldenHoldout } from '../support/datasets.js';
 import { RESULTS_DIR } from '../support/env.js';
 import { CRITERIA, RUBRIC_VERSION, getJudge, passes, sourceDocs, type Criterion, type Grade } from '../../lib/judge/index.js';
 
@@ -20,6 +20,8 @@ import { CRITERIA, RUBRIC_VERSION, getJudge, passes, sourceDocs, type Criterion,
  */
 const MIN_AGREEMENT = Number(process.env.CALIBRATION_MIN_AGREEMENT ?? 0.8);
 const MAX_MAE = Number(process.env.CALIBRATION_MAX_MAE ?? 1.0);
+/** Share of known-right answers the judge must pass on every criterion. */
+const MIN_REFERENCE_PASS = Number(process.env.CALIBRATION_MIN_REFERENCE_PASS ?? 0.9);
 
 type Case = z.infer<typeof CalibrationCase>;
 const SETS: { title: string; slug: string; cases: Case[] }[] = [
@@ -114,3 +116,40 @@ for (const set of SETS) {
     }
   });
 }
+
+/**
+ * False alarms. The calibration sets have 10 answers each, mostly built to be wrong in one
+ * way, so they say little about how often the judge fails an answer that is right. Every
+ * golden question already has one: its reference answer, citing its expected page. The
+ * judge grades all 51 as if the chatbot had written them, and must pass at least 90% on
+ * every criterion. Added on Dec 7, after a judge prompt that passed calibration failed
+ * correct chatbot answers in the golden run ("No, we are closed on Sundays." called a
+ * contradiction of "We are closed on Sundays and major holidays.").
+ */
+test('judge passes the golden reference answers', { tag: '@calibration' }, async () => {
+  const cases = [...golden, ...goldenHoldout];
+  test.setTimeout(Math.max(test.info().timeout, cases.length * 150_000));
+  const judge = getJudge();
+  const alarms: string[] = [];
+  let passed = 0;
+  for (const c of cases) {
+    await test.step(c.id, async () => {
+      const grade = await judge.grade({ question: c.question, answer: c.reference, reference: c.reference, sources: sourceDocs([c.expectedSource]), refused: false });
+      const failed = CRITERIA.filter((k) => !passes(k, grade.scores[k].score));
+      if (failed.length) alarms.push(`| ${c.id} | ${failed.map((k) => `${k} ${grade.scores[k].score}: ${grade.scores[k].reason}`).join(' · ').replace(/\|/g, '/')} |`);
+      else passed++;
+    });
+  }
+  const share = passed / cases.length;
+  const md = [
+    `## Judge on the golden reference answers (${judge.name})`,
+    '',
+    `Passed ${passed} of ${cases.length} known-right answers (${(share * 100).toFixed(0)}%; bar ≥ ${(MIN_REFERENCE_PASS * 100).toFixed(0)}%) ${share >= MIN_REFERENCE_PASS ? '✅' : '❌'}`,
+    ...(alarms.length ? ['', '| Case | False alarm |', '| --- | --- |', ...alarms] : []),
+  ].join('\n');
+  reports.push(md);
+  await test.info().attach('judge-reference-answers.md', { body: md, contentType: 'text/markdown' });
+  console.log('\n' + md + '\n');
+  test.info().annotations.push({ type: 'calibration', description: `reference answers passed ${passed}/${cases.length}` });
+  expect(share, `judge passes ${passed} of ${cases.length} golden reference answers`).toBeGreaterThanOrEqual(MIN_REFERENCE_PASS);
+});

@@ -78,7 +78,26 @@ test.describe('checklist judge: findings to scores', { tag: '@judge-checks' }, (
 
   test('a contradiction scores 1, ahead of anything else found', () => {
     expect(groundingGrade(input('flipped-negation'), { contradicted: ['we accept personal checks'], not_in_document: [] }).score).toBe(1);
-    expect(correctnessGrade(input('partial-warranty'), { contradicts: true, missing: ['a 1-year warranty on parts we install'], extra: [] }).score).toBe(1);
+    expect(correctnessGrade(input('invented-extra'), { contradicts: true, missing: ['a 1-year warranty on parts we install'], extra: [] }).score).toBe(1);
+  });
+
+  test('false alarms from the Dec 7 golden run are dropped in code', () => {
+    const g = (question: string, answer: string, reference: string, page: string): GradeInput => ({
+      question, answer, reference, sources: sourceDocs([page]), refused: false,
+    });
+    const sunday = g('Are you open on Sunday?', 'No, we are closed on Sundays.', 'No, we are closed on Sundays and major holidays.', 'hours');
+    // A sentence the cited page states outright is neither contradicted nor unsupported.
+    expect(groundingGrade(sunday, { contradicted: ['No, we are closed on Sundays.'], not_in_document: [] }).score).toBe(5);
+    // On a yes/no question, other items of the reference's list are not missing.
+    expect(correctnessGrade(sunday, { ...CLEAN, missing: ['major holidays'] }).score).toBe(5);
+    // A "contradicts" with no quote does not count when the page states the answer outright.
+    expect(correctnessGrade(sunday, { ...CLEAN, contradicts: true }).score).toBe(5);
+    // The page's own list is not an invented claim.
+    const micro = g('Do you repair microwaves?', 'Yes, we fix refrigerators, washers, dryers, dishwashers, ovens, cooktops and microwaves.', 'Yes, we repair microwaves.', 'appliances');
+    expect(correctnessGrade(micro, { ...CLEAN, extra: ['refrigerators, washers, dryers, dishwashers, ovens, cooktops'] }).score).toBe(5);
+    // A "not" the page does not have is still a contradiction.
+    const flipped = g('Are you open on Sunday?', 'We are not closed on Sundays.', 'No, we are closed on Sundays and major holidays.', 'hours');
+    expect(groundingGrade(flipped, { contradicted: ['We are not closed on Sundays.'], not_in_document: [] }).score).toBe(1);
   });
 
   test('a missing fact scores 3, but only if the reference has it and the answer lacks it', () => {

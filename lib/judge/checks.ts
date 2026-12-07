@@ -146,3 +146,52 @@ export function aboutTheShop(findings: string[], shopTerms: Set<string>): string
     return contentTerms(f).some((t) => shopTerms.has(t));
   });
 }
+
+const NEGATION = /\b(?:not|never|cannot|no longer)\b|n't\b/i;
+/** Negated, ignoring an opening "Yes," or "No,": "No, we are closed" says nothing is not so. */
+const negated = (text: string) => NEGATION.test(text.replace(/^\s*(?:yes|no)\b[,.!]?/i, ''));
+
+/**
+ * Drops the model's grounding findings that a cited sentence states outright: every
+ * content word of the phrase is in one cited sentence, and both are negated or neither
+ * is. On the Dec 7 golden run the model called "No, we are closed on Sundays." a
+ * contradiction of "We are closed on Sundays and major holidays." A phrase that adds or
+ * changes anything (a word the sentence lacks, a "not" it doesn't have) is kept.
+ */
+export function notStatedIn(findings: string[], cited: string): string[] {
+  const citedSentences = sentences(cited).map((s) => ({ terms: new Set(contentTerms(s)), negated: negated(s) }));
+  return findings.filter((f) => {
+    const terms = contentTerms(f).filter((t) => !FILLER.has(t));
+    return !citedSentences.some((s) => terms.length > 0 && terms.every((t) => s.terms.has(t)) && s.negated === negated(f));
+  });
+}
+
+/**
+ * Drops "invented" claims whose words are all in the reference or the cited pages: the
+ * prompt defines an invented claim as one in neither, and on the Dec 7 golden run the model
+ * listed the appliances page's own list ("refrigerators, washers, dryers, ...") as invented.
+ */
+export function inNeither(findings: string[], reference: string, cited: string): string[] {
+  const known = new Set([...contentTerms(reference), ...contentTerms(cited)]);
+  return findings.filter((f) => !contentTerms(f).every((t) => known.has(t)));
+}
+
+const YES_NO_QUESTION = /^\s*(?:do|does|did|is|are|was|were|will|would|can|could|have|has|should|may)\b/i;
+
+/**
+ * On a yes/no question, a reference fact without a number is missing only when it is
+ * about what was asked: one of the words the answer lacks is in the question. "Are you
+ * open on Sunday?" answered "No, we are closed on Sundays." does not leave out "major
+ * holidays", and "Do you repair toasters?" answered "No, we do not repair toasters." does
+ * not leave out blenders; the prompt already says other items of a list are not missing,
+ * and the Dec 7 golden run showed the model listing them anyway. A missing number always counts.
+ */
+export function askedAbout(findings: string[], question: string, answer: string): string[] {
+  if (!YES_NO_QUESTION.test(question)) return findings;
+  const asked = new Set(contentTerms(question));
+  const inAnswer = new Set(contentTerms(answer));
+  return findings.filter((f) => {
+    const absent = contentTerms(f).filter((t) => !inAnswer.has(t));
+    return absent.some((t) => /\d/.test(t) || asked.has(t));
+  });
+}
