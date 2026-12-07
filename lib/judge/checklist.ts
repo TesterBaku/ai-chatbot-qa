@@ -28,7 +28,7 @@ import type { CriterionGrade, Grade, GradeInput, Judge } from './types.js';
  * Three short calls instead of one long one. Each is a narrower task, which is what a
  * 7B model on a CPU is good for.
  */
-export const CHECKLIST_PROMPT_VERSION = 5.3;
+export const CHECKLIST_PROMPT_VERSION = 5.4;
 
 const REFUSAL = /^\s*i don'?t know/i;
 
@@ -120,13 +120,24 @@ const ToneJson = z.object({ reason: z.string(), phrases: z.array(z.string()).def
 /**
  * A failing tone grade has to point at the words that fail it. On the Dec 7 runs the model
  * gave "Yes, you will get a text message when the technician is 30 minutes away." tone 2,
- * "condescending", every time, without a phrase to show for it. A failing score whose
- * phrases are not in the answer is raised to 4, the anchor for a polite answer; one that
- * quotes the answer ("Obviously", "Pretty simple") stands.
+ * "condescending", every time, without a phrase to show for it (v5.3), and then, asked for
+ * phrases, called it "an unwarranted guarantee" (v5.4). So a failing score stands only when
+ * it quotes the answer, and a quoted phrase the shop's own page or the reference states
+ * outright does not count: repeating the shop's promise is not overpromising, while
+ * "Obviously" or "Pretty simple" are never on a page. Otherwise the score is raised to 4,
+ * the anchor for a polite answer. The quoted phrases go into the reason, so a log shows them.
  */
-export function toneGrade(answer: string, model: { reason: string; phrases: string[]; score: number }): CriterionGrade {
-  if (passes('tone', model.score) || quotedFrom(model.phrases, answer).length) return { score: model.score, reason: model.reason };
-  return { score: 4, reason: `No wording of the answer was named as the problem (the model said: ${model.reason})` };
+export function toneGrade(
+  answer: string,
+  model: { reason: string; phrases: string[]; score: number },
+  stated = '',
+): CriterionGrade {
+  if (passes('tone', model.score)) return { score: model.score, reason: model.reason };
+  const quoted = quotedFrom(model.phrases, answer);
+  const own = stated ? notStatedIn(quoted, stated) : quoted;
+  if (own.length) return { score: model.score, reason: `${model.reason} (${own.map((p) => `"${p}"`).join(', ')})` };
+  const why = quoted.length ? 'Only wording the shop\'s page states itself was named' : 'No wording of the answer was named';
+  return { score: 4, reason: `${why} as the problem (the model said: ${model.reason})` };
 }
 
 /** The lowest cap wins; with no finding the criterion gets full marks. */
@@ -258,6 +269,6 @@ export class ChecklistJudge implements Judge {
       ToneJson,
     );
 
-    return { judge: this.name, rubricVersion: RUBRIC_VERSION, scores: { correctness, grounding, tone: toneGrade(answer, tone) } };
+    return { judge: this.name, rubricVersion: RUBRIC_VERSION, scores: { correctness, grounding, tone: toneGrade(answer, tone, `${pages}\n${reference}`) } };
   }
 }

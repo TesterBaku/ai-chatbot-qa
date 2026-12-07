@@ -87,6 +87,10 @@ test.describe('checklist judge: findings to scores', { tag: '@judge-checks' }, (
     const rude = 'Obviously you just book online or by phone, like it says on the website. Pretty simple.';
     expect(toneGrade(rude, { reason: 'condescending', phrases: ['Obviously', 'Pretty simple'], score: 1 }).score).toBe(1);
     expect(toneGrade(rude, { reason: 'fine', phrases: [], score: 5 }).score).toBe(5);
+    // Repeating the shop's own promise is not overpromising; a phrase no page would say still counts.
+    const page = 'Each booking gets a two-hour arrival window. You will get a text message when the technician is 30 minutes away.';
+    expect(toneGrade(polite, { reason: 'unwarranted guarantee', phrases: [polite], score: 2 }, page).score).toBe(4);
+    expect(toneGrade(rude, { reason: 'condescending', phrases: ['Pretty simple'], score: 1 }, page).score).toBe(1);
   });
 
   test('false alarms from the Dec 7 golden run are dropped in code', () => {
