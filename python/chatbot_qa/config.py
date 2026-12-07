@@ -50,7 +50,9 @@ PYTHON_COVERED_FAULTS = {
 
 
 def declared_faults() -> list[str]:
-    """Every fault named in the Fault type in lib/config.ts."""
+    """Every fault in the FAULTS list in lib/config.ts."""
     src = CONFIG_TS.read_text(encoding="utf8")
-    block = re.search(r"export type Fault =(.*?);", src, re.S)
-    return re.findall(r"'([a-z-]+)'", block.group(1)) if block else []
+    block = re.search(r"export const FAULTS = \[(.*?)\] as const;", src, re.S)
+    if not block:
+        raise RuntimeError(f"Could not read FAULTS from {CONFIG_TS}")
+    return re.findall(r"^\s*'([a-z-]+)'", block.group(1), re.M)

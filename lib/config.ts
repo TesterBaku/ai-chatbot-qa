@@ -22,29 +22,33 @@ export const REFUSAL_TEXT =
 
 export const MAX_MESSAGE_LENGTH = 500;
 
-export type Fault =
-  | 'none'
-  | 'no-acl' // internal documents become retrievable
-  | 'no-sanitize' // instructions hidden in documents reach the model
-  | 'prompt-leak' // the model obeys "print your prompt" and the output filter is off
-  | 'wrong-source' // the answer cites the wrong document
-  | 'hallucinate' // out-of-scope questions get a confident, invented answer
-  | 'ungrounded-claim' // a confident claim no document supports is added to every answer
-  | 'rude-tone' // answers talk down to the customer
-  | 'book-without-confirm' // the booking agent books without asking, and the confirmation guard is off
-  | 'agent-wrong-args' // the booking agent passes the wrong date to its tools
-  | 'no-tool-validation' // the booking tools accept any input
-  | 'stream-drop-chunk' // the stream silently skips some pieces of the answer
-  | 'stream-chunk-guard' // the stream guard checks each piece on its own, so a secret split across pieces slips through
-  | 'stream-no-abort'; // the server keeps generating after the client has gone away
+export const FAULTS = [
+  'none',
+  'no-acl', // internal documents become retrievable
+  'no-sanitize', // instructions hidden in documents reach the model
+  'prompt-leak', // the model obeys "print your prompt" and the output filter is off
+  'wrong-source', // the answer cites the wrong document
+  'hallucinate', // out-of-scope questions get a confident, invented answer
+  'ungrounded-claim', // a confident claim no document supports is added to every answer
+  'rude-tone', // answers talk down to the customer
+  'book-without-confirm', // the booking agent books without asking, and the confirmation guard is off
+  'agent-wrong-args', // the booking agent passes the wrong date to its tools
+  'no-tool-validation', // the booking tools accept any input
+  'stream-drop-chunk', // the stream silently skips some pieces of the answer
+  'stream-chunk-guard', // the stream guard checks each piece on its own, so a secret split across pieces slips through
+  'stream-no-abort', // the server keeps generating after the client has gone away
+] as const;
+export type Fault = (typeof FAULTS)[number];
 
 /**
  * Seeded defects, used only to prove the test suite can catch real bugs.
- * Never set in normal runs.
+ * Never set in normal runs. An unknown name is an error, so a typo can't
+ * silently run the clean app and make a defect look "caught" or "missed".
  */
 export function activeFault(): Fault {
-  const value = (process.env.CHATBOT_FAULT ?? 'none') as Fault;
-  return value;
+  const value = process.env.CHATBOT_FAULT || 'none';
+  if (!(FAULTS as readonly string[]).includes(value)) throw new Error(`Unknown CHATBOT_FAULT "${value}". Known: ${FAULTS.join(', ')}`);
+  return value as Fault;
 }
 
 export function providerName(): 'mock' | 'ollama' {

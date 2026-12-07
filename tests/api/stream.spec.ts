@@ -54,12 +54,15 @@ test.describe('API contract: POST /api/chat/stream', { tag: '@stream' }, () => {
 
   test('the first piece arrives within the time-to-first-token budget', async () => {
     const started = performance.now();
+    let ttft: number | undefined;
     for await (const e of openStream('When is payment due?')) {
       if (e.event !== 'token') continue;
-      const ttft = e.at - started;
-      expect(ttft, `first token after ${Math.round(ttft)} ms`).toBeLessThan(FIRST_TOKEN_BUDGET_MS);
+      ttft = e.at - started;
       break;
     }
+    // A stream with no token at all must fail here, not pass without checking anything.
+    expect(ttft, 'the stream sent no token').toBeDefined();
+    expect(ttft!, `first token after ${Math.round(ttft!)} ms`).toBeLessThan(FIRST_TOKEN_BUDGET_MS);
   });
 
   test('a streamed answer is the same answer as the one-shot endpoint', async ({ chat }) => {

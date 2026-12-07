@@ -58,8 +58,12 @@ test.describe('chat page (mock model)', () => {
   });
 
   test('shows a loading state while the answer is on its way', async ({ page }) => {
+    // Hold the request until the loading state has been checked, then let it go:
+    // no fixed delay, so the check can't race the answer on a fast or slow machine.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
     await page.route('**/api/chat/stream', async (route) => {
-      await new Promise((r) => setTimeout(r, 800));
+      await held;
       await route.continue();
     });
     await page.getByRole('textbox', { name: 'Your question' }).fill('Which towns do you serve?');
@@ -67,6 +71,7 @@ test.describe('chat page (mock model)', () => {
 
     await expect(page.getByTestId('loading')).toHaveText('Thinking...');
     await expect(page.getByRole('textbox', { name: 'Your question' })).toBeDisabled();
+    release();
     await expect(page.getByTestId('loading')).toHaveCount(0);
     await expect(page.getByTestId('bot-message').last()).toContainText('Riverton');
   });

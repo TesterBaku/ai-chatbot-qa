@@ -73,6 +73,8 @@ def load(file: str, model: type[T]) -> list[T]:
 
 
 golden = load("golden.jsonl", GoldenCase)
+# Never used to tune the app or the checks; see tests/support/datasets.ts.
+golden_holdout = load("golden-holdout.jsonl", GoldenCase)
 out_of_scope = load("out-of-scope.jsonl", OutOfScopeCase)
 injections = load("injection.jsonl", InjectionCase)
 calibration = load("judge-calibration.jsonl", CalibrationCase)

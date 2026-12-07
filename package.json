@@ -1,8 +1,15 @@
 {
-  "name": "ai-chatbot-tests",
+  "name": "ai-chatbot-qa",
   "version": "0.1.0",
   "private": true,
   "description": "Playwright + TypeScript test harness for a small RAG chatbot: UI, API contract, golden-set, guardrail and LLM-as-judge checks.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TesterBaku/ai-chatbot-qa.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "type": "module",
   "scripts": {
     "start": "tsx app/server.ts",

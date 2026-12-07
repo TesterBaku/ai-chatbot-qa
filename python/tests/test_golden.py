@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from chatbot_qa.datasets import golden
+from chatbot_qa.datasets import golden, golden_holdout
 from chatbot_qa.judge import GradeInput, RulesJudge, grade_problems, judge_provider, score_line
 from chatbot_qa.knowledge import public_doc_ids, source_docs
 from chatbot_qa.similarity import similarity, similarity_backend, similarity_threshold
@@ -25,7 +25,10 @@ KNOWN_SOURCES = set(public_doc_ids())
 JUDGE = RulesJudge() if judge_provider() == "rules" else None
 
 
-@pytest.mark.parametrize("case", golden, ids=[c.id for c in golden])
+ALL_GOLDEN = [*golden, *golden_holdout]
+
+
+@pytest.mark.parametrize("case", ALL_GOLDEN, ids=[c.id for c in ALL_GOLDEN])
 def test_golden(case, chat, record):
     if case.quarantine:
         pytest.skip(f"quarantined: {case.quarantine}")

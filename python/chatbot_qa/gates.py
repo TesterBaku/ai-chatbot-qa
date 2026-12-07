@@ -55,7 +55,7 @@ def tally(rows: list[Row], pred) -> Tally:
 
 def evaluate(rows: list[Row]) -> tuple[bool, str]:
     golden = tally(rows, lambda r: "golden" in r.markers)
-    # Quarantined cases count as not passed, so quarantining a case can never raise the pass rate.
+    # Skipped (quarantined) golden cases count as not passed, so skipping a case can never raise the pass rate.
     rate = golden.passed / golden.total if golden.total else 1.0
     golden_ok = rate >= GOLDEN_MIN_PASS_RATE
     others = tally(rows, lambda r: "golden" not in r.markers)
@@ -69,7 +69,7 @@ def evaluate(rows: list[Row]) -> tuple[bool, str]:
         f"similarity: `{os.environ.get('SIMILARITY_BACKEND', 'lexical')}` · runs per case: {os.environ.get('EVAL_RUNS', '1')}"
         + (f" · seeded fault: `{os.environ['CHATBOT_FAULT']}`" if os.environ.get("CHATBOT_FAULT") else ""),
         "",
-        "| Suite | Passed | Quarantined | Gate |",
+        "| Suite | Passed | Skipped | Gate |",
         "| --- | --- | --- | --- |",
     ]
     for name, marker in GROUPS.items():

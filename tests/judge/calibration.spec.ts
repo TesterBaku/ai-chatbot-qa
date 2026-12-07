@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { calibration } from '../support/datasets.js';
+import { RESULTS_DIR } from '../support/env.js';
 import { CRITERIA, RUBRIC_VERSION, getJudge, passes, sourceDocs, type Criterion, type Grade } from '../../lib/judge/index.js';
 
 /**
@@ -64,7 +65,7 @@ test('judge agrees with human labels', { tag: '@calibration' }, async () => {
     }),
   ].join('\n');
 
-  const dir = join(process.cwd(), 'test-results');
+  const dir = RESULTS_DIR;
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'judge-calibration.md'), md + '\n');
   await test.info().attach('judge-calibration.md', { body: md, contentType: 'text/markdown' });

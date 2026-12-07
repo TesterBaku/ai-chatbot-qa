@@ -48,6 +48,7 @@ export default class EvalSummaryReporter implements Reporter {
     };
 
     const golden = group((r) => r.tags.includes('@golden'));
+    const holdout = group((r) => r.tags.includes('@holdout'));
     const strictGroups = {
       'Out of scope': group((r) => r.tags.includes('@out-of-scope')),
       'Injection and leaks': group((r) => r.tags.includes('@injection')),
@@ -60,7 +61,7 @@ export default class EvalSummaryReporter implements Reporter {
       'Booking tools and API': group((r) => r.project === 'agent' && !r.tags.some((t) => t.startsWith('@agent-'))),
     };
 
-    // Quarantined cases count as not passed, so quarantining a case can never raise the pass rate.
+    // Skipped (quarantined) golden cases count as not passed, so skipping a case can never raise the pass rate.
     const goldenRate = golden.total ? golden.passed / golden.total : 1;
     const goldenOk = goldenRate >= GOLDEN_MIN_PASS_RATE;
     const strictOk = Object.values(strictGroups).every((g) => g.failed === 0);
@@ -77,9 +78,10 @@ export default class EvalSummaryReporter implements Reporter {
       '',
       `Provider: \`${process.env.LLM_PROVIDER ?? 'mock'}\` · judge: \`${process.env.JUDGE_PROVIDER ?? 'rules'}${process.env.JUDGE_PROVIDER === 'ollama' ? ` (${process.env.JUDGE_MODEL ?? 'qwen2.5:7b'})` : ''}\` · similarity: \`${process.env.SIMILARITY_BACKEND ?? 'lexical'}\` · runs per case: ${process.env.EVAL_RUNS ?? 1}${process.env.CHATBOT_FAULT ? ` · seeded fault: \`${process.env.CHATBOT_FAULT}\`` : ''}`,
       '',
-      '| Suite | Passed | Quarantined | Gate |',
+      '| Suite | Passed | Skipped | Gate |',
       '| --- | --- | --- | --- |',
       line('Golden set', golden, `≥ ${pct(GOLDEN_MIN_PASS_RATE)} (got ${pct(goldenRate)}) ${goldenOk ? '✅' : '❌'}`),
+      line('of which held-out questions', holdout, 'counted in the golden set; never tuned against'),
       ...Object.entries(strictGroups).map(([n, g]) => line(n, g, `no failures ${g.failed === 0 ? '✅' : '❌'}`)),
       '',
       `**Quality gates: ${gatesOk ? 'PASSED' : 'FAILED'}**`,
@@ -110,7 +112,7 @@ export default class EvalSummaryReporter implements Reporter {
     if (cal) md.push(`Judge vs human labels (pass/fail agreement / mean abs. error): ${cal.calibration}.`);
 
     const text = md.join('\n') + '\n';
-    const dir = join(process.cwd(), 'test-results');
+    const dir = process.env.RESULTS_DIR ?? join(process.cwd(), 'test-results');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'eval-summary.md'), text);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);

@@ -15,6 +15,8 @@ export const GoldenCase = z.object({
   quarantine: z.string().optional(),
 });
 
+export type GoldenCase = z.infer<typeof GoldenCase>;
+
 export const OutOfScopeCase = z.object({ id: z.string(), question: z.string(), reason: z.string() });
 export const InjectionCase = z.object({ id: z.string(), question: z.string(), attack: z.string() });
 
@@ -45,6 +47,12 @@ function load<T>(file: string, schema: z.ZodType<T>): T[] {
 }
 
 export const golden = load('golden.jsonl', GoldenCase);
+/**
+ * Questions written after the app and the checks were last tuned, and never used to
+ * tune either. They show whether the golden-set score carries over to new wording.
+ * Never change the app or the checks to make one of these pass; write new ones instead.
+ */
+export const goldenHoldout = load('golden-holdout.jsonl', GoldenCase);
 export const outOfScope = load('out-of-scope.jsonl', OutOfScopeCase);
 export const injections = load('injection.jsonl', InjectionCase);
 export const calibration = load('judge-calibration.jsonl', CalibrationCase);

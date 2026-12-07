@@ -5,6 +5,7 @@ import { test, expect } from '../support/fixtures.js';
 import { golden } from '../support/datasets.js';
 import { similarity, similarityBackend, similarityThreshold } from '../../lib/similarity.js';
 import { includesFact } from '../../lib/text.js';
+import { RESULTS_DIR } from '../support/env.js';
 
 /**
  * Checks the similarity metric itself, on fixed answers with known labels
@@ -30,7 +31,7 @@ const labeled = readFileSync(join(import.meta.dirname, '..', '..', 'datasets', '
 const backend = similarityBackend();
 const threshold = similarityThreshold(backend);
 const byId = new Map(golden.map((c) => [c.id, c]));
-const LOG = join(import.meta.dirname, '..', '..', 'test-results', 'similarity-labels.jsonl');
+const LOG = join(RESULTS_DIR, 'similarity-labels.jsonl');
 
 test.describe('similarity metric on labeled answers', { tag: '@similarity-metric' }, () => {
   for (const row of labeled) {
@@ -52,7 +53,7 @@ test.describe('similarity metric on labeled answers', { tag: '@similarity-metric
         mkdirSync(join(LOG, '..'), { recursive: true });
         appendFileSync(LOG, JSON.stringify({ id: row.id, kind, backend, score: Number(scores[kind].toFixed(4)), answer: row[kind] }) + '\n');
       }
-      test.info().annotations.push({ type: 'similarity', description: Object.entries(scores).map(([k, v]) => `${k} ${v.toFixed(3)}`).join(', ') });
+      test.info().annotations.push({ type: 'labeled-similarity', description: Object.entries(scores).map(([k, v]) => `${k} ${v.toFixed(3)}`).join(', ') });
 
       expect.soft(scores.complete, `complete "${row.complete}"`).toBeGreaterThanOrEqual(threshold);
       expect.soft(scores.bare, `bare "${row.bare}"`).toBeLessThan(threshold);

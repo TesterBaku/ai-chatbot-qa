@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AgentResponseSchema, BookingsResponseSchema, type AgentResponse, type PublicBooking } from '../../lib/booking/schemas.js';
 
-const LOG_DIR = join(import.meta.dirname, '..', '..', 'test-results');
+import { RESULTS_DIR as LOG_DIR } from './env.js';
 
 /** One booking conversation with the agent. Every reply is schema-checked and logged. */
 export class Conversation {

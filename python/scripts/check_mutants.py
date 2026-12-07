@@ -39,10 +39,21 @@ def failing_tests(fault: str) -> list[str]:
 
 
 def main() -> int:
+    # A clean run first. A defect counts as caught only if it fails a test that passes
+    # in the clean run. Golden cases may fail there (the golden set has a pass-rate gate);
+    # any other failure stops the check.
+    baseline = failing_tests("none")
+    strict = [t for t in baseline if not t.startswith("test_golden[")]
+    if strict:
+        print(f"The clean run already fails {len(strict)} non-golden test(s); fix those first:")
+        print("  " + "\n  ".join(strict))
+        return 2
+    already_failing = set(baseline)
+    print(f"Clean run: {len(baseline)} golden case(s) fail, nothing else. Only new failures count below.")
     missed = 0
     print("\nSeeded defects (mutation check, pytest)\n")
     for fault, meaning in PYTHON_COVERED_FAULTS.items():
-        failed = failing_tests(fault)
+        failed = [t for t in failing_tests(fault) if t not in already_failing]
         missed += not failed
         print(f"{'CAUGHT ' if failed else 'MISSED '} {fault:<17} {meaning}")
         shown = " | ".join(failed[:4]) + (" | ..." if len(failed) > 4 else "")

@@ -9,9 +9,8 @@ import {
   type StreamEvent,
 } from '../../lib/schemas.js';
 
-const PORT = Number(process.env.PORT ?? 3100);
-export const BASE_URL = `http://localhost:${PORT}`;
-const LOG_DIR = join(import.meta.dirname, '..', '..', 'test-results');
+import { BASE_URL, RESULTS_DIR as LOG_DIR } from './env.js';
+export { BASE_URL };
 
 /** One parsed event, with when it arrived and in which network read. */
 export type TimedEvent = StreamEvent & { at: number; read: number };

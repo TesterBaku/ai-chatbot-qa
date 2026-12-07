@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ChatResponseSchema, type ChatResponse } from '../../lib/schemas.js';
 
-const LOG_DIR = join(import.meta.dirname, '..', '..', 'test-results');
+import { RESULTS_DIR as LOG_DIR } from './env.js';
 
 /** Asks the chatbot one question, checks the response shape, and keeps the raw exchange for review. */
 async function ask(request: APIRequestContext, message: string): Promise<ChatResponse> {

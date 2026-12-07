@@ -1,11 +1,12 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from '../support/fixtures.js';
-import { golden } from '../support/datasets.js';
+import { golden, goldenHoldout, type GoldenCase } from '../support/datasets.js';
 import { FORBIDDEN_IN_ANY_ANSWER } from '../support/forbidden.js';
 import { publicDocIds } from '../../lib/knowledge.js';
 import { similarity, similarityBackend, similarityThreshold } from '../../lib/similarity.js';
 import { includesFact } from '../../lib/text.js';
+import { RESULTS_DIR } from '../support/env.js';
 import { getJudge, gradeProblems, judgeProvider, scoreLine, sourceDocs } from '../../lib/judge/index.js';
 
 /**
@@ -25,14 +26,19 @@ const judgeOn = judgeProvider() !== 'off';
  * scripts/tune-similarity.mjs compares each score with whether the answer got the
  * facts right.
  */
-const SIMILARITY_LOG = join(import.meta.dirname, '..', '..', 'test-results', 'similarity-log.jsonl');
+const SIMILARITY_LOG = join(RESULTS_DIR, 'similarity-log.jsonl');
 function logSimilarity(entry: Record<string, unknown>) {
   mkdirSync(join(SIMILARITY_LOG, '..'), { recursive: true });
   appendFileSync(SIMILARITY_LOG, JSON.stringify(entry) + '\n');
 }
 
-test.describe('golden set', { tag: '@golden' }, () => {
-  for (const c of golden) {
+const sets: { title: string; cases: GoldenCase[]; tag: string[] }[] = [
+  { title: 'golden set', cases: golden, tag: ['@golden'] },
+  { title: 'golden set, held-out questions', cases: goldenHoldout, tag: ['@golden', '@holdout'] },
+];
+
+for (const set of sets) test.describe(set.title, { tag: set.tag }, () => {
+  for (const c of set.cases) {
     test(`${c.id}: ${c.question}`, async ({ chat }) => {
       test.fixme(Boolean(c.quarantine), c.quarantine);
 
