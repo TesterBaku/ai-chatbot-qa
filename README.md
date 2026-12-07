@@ -91,6 +91,18 @@ Two honest caveats:
 - The labels are marked `"labelStatus": "proposed"` until the owner has reviewed every one; then they flip to `"reviewed"`.
 - The rule-based judge was written with these 10 cases in view, so its agreement is optimistic. Its known blind spot is in the table: it can't tell that "a lifetime warranty on all labor" is false when no number or name changes (correctness 5 against a human 2). The nightly run measures the model judge on the same 10 cases, which is the number that matters.
 
+### First real-model runs (Dec 7, on demand in GitHub Actions)
+
+```
+Judge qwen2.5:3b   pass/fail agreement with humans: correctness 80%, grounding 50%, tone 60%   ❌
+Judge qwen2.5:7b   pass/fail agreement with humans: correctness 80%, grounding 90%, tone 80%   ✅
+                   mean abs. error 0.50, 0.30, 0.80
+```
+
+The 3B judge failed calibration (it called a polite "I don't know" rude and marked answers wrong for "only repeating the reference"), so the nightly judge is now `qwen2.5:7b` with clearer per-criterion rules. Where the 7B judge still disagrees with the human labels, it is one point stricter or looser on borderline cases, such as calling a flatly wrong "Yes, we accept personal checks" rude.
+
+The same runs show the chatbot itself is not ready on a real model: `llama3.2:3b` passes 4 of 22 golden cases (gate 90%), refuses some answerable questions, and answers a few out-of-scope and injection prompts without citing a source, which the contract rejects. No canary, prompt or customer-data leak was found. That is the harness doing its job; fixing the chatbot is listed under next steps.
+
 ## Run it
 
 Needs Node 20 or newer.
@@ -163,7 +175,8 @@ scripts/               seeded-defect check
 
 ## Next steps
 
-- Tune the model judge's pass marks from its first nightly calibration, and grow the hand-scored set past 10
+- Get the real-model chatbot through the golden gate (a larger model, tighter prompt, and an embedding threshold tuned from a baseline run)
+- Grow the hand-scored judge set past 10
 - Streaming answers and UI checks for partial output
 - The same eval suite in Python with pytest
 - One tool-calling flow ("book a visit") to show agent testing
