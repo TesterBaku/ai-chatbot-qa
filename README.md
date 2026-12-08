@@ -22,13 +22,13 @@ Every push runs every suite against a deterministic mock model (this tests the p
 | Injection and leaks | 6/8 | 8/8 | 8/8 |
 | API contract | 10/12 | 34/34 | 50/50 |
 | Judge vs human labels, pass/fail agreement (correctness / grounding / tone) | 70% / 80% / 80% | 80% / 60% / 80% | 90% / 80% / 100% |
-| Judge vs proposed held-out labels | did not exist | 70% / 80% / 90% | 90% / 90% / 100% |
-| Judge passes the 51 golden reference answers | did not exist | 48/51 (v3, measured later) | 49/51 (96%) |
+| Judge vs proposed held-out labels | did not exist | 70% / 80% / 90% | 90% / 90% / 90% |
+| Judge passes the 51 golden reference answers | did not exist | 48/51 (v3, measured later) | 48/51 (94%) |
 | Booking agent flows | 0/7 | 0/7 | 6/7 |
 | Booking agent safety | 3/13 | 6/13 | 13/13 |
 | Booking tools and guard | 49/49 | 51/51 | 51/51 |
 
-"Before" is the nightly run on commit `a709dd4`; "Now" is the nightly run on `7d3b4d2` for the API, safety and agent rows, and experiment runs on `87b57a5` for the golden and judge rows. The golden rows there are one run per question, against a 3-run majority vote before, so they can move by a question or two between runs; the next nightly run measures them with 3 runs. Overall golden is 43 of 51 (84%), still under the 90% gate, so the nightly job still fails, as it should; the held-out rate stayed at 6 or 7 of 12 across runs, which is the honest estimate for new questions.
+"Before" is the nightly run on commit `a709dd4`; "Now" is the nightly run on `7d3b4d2` for the API, safety and agent rows (the Dec 8 nightly matched them: 50/50 API, 6/7 flows, 13/13 safety), and the Dec 8 nightly run on `4ff85d1` (3 runs per question, majority vote) for the golden and judge rows; it matched the one-run experiments question for question, with the same 8 failures. Overall golden is 43 of 51 (84%), still under the 90% gate, so the nightly job still fails, as it should; the held-out rate stayed at 6 or 7 of 12 across runs, which is the honest estimate for new questions.
 
 How much of the golden gain is the model and how much is the app's answer checks (one experiment run each, judge off, so only the hard checks and similarity count): the model alone passed 43 of 51, and the same model with the answer checks on passed 46 of 51. Every answer the checks change is logged, so a run shows what they did.
 
